@@ -1,0 +1,158 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const v = execFileSync("npm", ["--version"], { encoding: "utf8" }).trim();
+            const [maj, min, pat] = v.split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            console.log(`npm ${v} (trusted publishing ready: ${ok})`);
+            if (!ok) execFileSync("npm", ["install", "-g", "npm@latest"], { stdio: "inherit" });
+          '
+
+      - name: Validate tag and extract release notes
+        id: meta
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const tag = process.env.GITHUB_REF_NAME;
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const expectedTag = `v${pkg.version}`;
+            if (tag !== expectedTag) {
+              console.error(`Tag ${tag} does not match package.json version ${pkg.version} (expected ${expectedTag}).`);
+              process.exit(1);
+            }
+            const out = process.env.GITHUB_OUTPUT;
+            const prerelease = pkg.version.includes("-");
+            fs.appendFileSync(out, `name=${pkg.name}\n`);
+            fs.appendFileSync(out, `version=${pkg.version}\n`);
+            fs.appendFileSync(out, `tag=${tag}\n`);
+            fs.appendFileSync(out, `prerelease=${prerelease}\n`);
+
+            let section = "";
+            if (fs.existsSync("CHANGELOG.md")) {
+              const lines = fs.readFileSync("CHANGELOG.md", "utf8").replace(/\r\n/g, "\n").split("\n");
+              const escaped = pkg.version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const headingRe = new RegExp(`^##\\s+\\[?${escaped}\\]?(?:\\s|$)`);
+              const start = lines.findIndex((line) => headingRe.test(line));
+              if (start !== -1) {
+                let end = lines.length;
+                for (let i = start + 1; i < lines.length; i++) {
+                  if (/^##\s+/.test(lines[i])) {
+                    end = i;
+                    break;
+                  }
+                }
+                section = lines.slice(start + 1, end).join("\n").trim();
+              }
+            }
+
+            if (section) {
+              const notes = [
+                "## Install",
+                "",
+                "```bash",
+                `pi install npm:${pkg.name}`,
+                "```",
+                "",
+                "## Changes",
+                "",
+                section,
+                "",
+              ].join("\n");
+              fs.writeFileSync("/tmp/release-notes.md", notes);
+              fs.appendFileSync(out, "has_notes=true\n");
+            } else {
+              console.log(`::warning::CHANGELOG.md has no section for ${pkg.version}; falling back to GitHub generated notes.`);
+              fs.appendFileSync(out, "has_notes=false\n");
+            }
+          '
+
+      - name: Install host pi packages in parent directory
+        run: |
+          npm install --prefix .. --no-save --no-audit --no-fund "@earendil-works/pi-coding-agent@latest"
+          node -p "'pi-coding-agent ' + require('../node_modules/@earendil-works/pi-coding-agent/package.json').version"
+
+      - name: Install devDependencies
+        run: |
+          if [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          else
+            bun install
+          fi
+
+      - name: Publish to npm
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PKG_NAME: ${{ steps.meta.outputs.name }}
+          PKG_VERSION: ${{ steps.meta.outputs.version }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
+            echo "${PKG_NAME}@${PKG_VERSION} is already published on npm; skipping publish."
+            bun run test && bun run typecheck && bun run verify-pack
+            exit 0
+          fi
+
+          # Prefer OIDC Trusted Publishing when NPM_TOKEN is unset; fall back to token when provided.
+          if [ -n "${NPM_TOKEN}" ]; then
+            printf '//registry.npmjs.org/:_authToken=%s\n' "${NPM_TOKEN}" > "${HOME}/.npmrc"
+            chmod 600 "${HOME}/.npmrc"
+          fi
+
+          if [ "${IS_PRERELEASE}" = "true" ]; then
+            npm publish --provenance --access public --tag next
+          else
+            npm publish --provenance --access public
+          fi
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          HAS_NOTES: ${{ steps.meta.outputs.has_notes }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          PRE_FLAG=""
+          if [ "${IS_PRERELEASE}" = "true" ]; then
+            PRE_FLAG="--prerelease"
+          fi
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            if [ "${HAS_NOTES}" = "true" ]; then
+              gh release edit "${TAG}" --notes-file /tmp/release-notes.md
+            fi
+          elif [ "${HAS_NOTES}" = "true" ]; then
+            gh release create "${TAG}" --title "${TAG}" --notes-file /tmp/release-notes.md ${PRE_FLAG}
+          else
+            gh release create "${TAG}" --title "${TAG}" --generate-notes ${PRE_FLAG}
+          fi
