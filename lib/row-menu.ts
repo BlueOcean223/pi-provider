@@ -1,6 +1,6 @@
 import type { ExtensionCommandContext, Theme } from "@earendil-works/pi-coding-agent";
 import { DynamicBorder, keyHint, rawKeyHint } from "@earendil-works/pi-coding-agent";
-import { Container, getKeybindings, Spacer, truncateToWidth, type TUI, visibleWidth } from "@earendil-works/pi-tui";
+import { Container, getKeybindings, type KeybindingsManager, Spacer, truncateToWidth, type TUI, visibleWidth } from "@earendil-works/pi-tui";
 import { otherRows, spareRows, visibleRows } from "./fit.ts";
 import { ThemedText } from "./themed-text.ts";
 
@@ -86,10 +86,12 @@ const MIN_DETAIL_WIDTH = 12;
 
 /** Exported for tests; use rowMenu() to show it. */
 export class RowMenu extends Container {
+	readonly capturesViewportInput = true;
 	private readonly tui: TUI;
 	private readonly theme: Theme;
 	private readonly options: RowMenuOptions;
 	private readonly onChoose: (choice: RowMenuChoice | undefined) => void;
+	private readonly kb?: KeybindingsManager;
 	private readonly listContainer = new Container();
 	private readonly hintText = new ThemedText(() => this.renderHint());
 	private cursor: number;
@@ -101,12 +103,14 @@ export class RowMenu extends Container {
 		theme: Theme,
 		options: RowMenuOptions,
 		onChoose: (choice: RowMenuChoice | undefined) => void,
+		keybindings?: KeybindingsManager,
 	) {
 		super();
 		this.tui = tui;
 		this.theme = theme;
 		this.options = options;
 		this.onChoose = onChoose;
+		this.kb = keybindings;
 
 		const initial = options.initialId
 			? options.entries.findIndex((entry) => selectable(entry) && entry.id === options.initialId)
@@ -140,7 +144,7 @@ export class RowMenu extends Container {
 		return entry && selectable(entry) ? entry : undefined;
 	}
 
-	override render(width: number): string[] {
+	override render(width: number): readonly string[] {
 		const room = spareRows(this.tui.terminal.rows, otherRows(this.children, width, this.listContainer));
 		const visible = visibleRows(this.options.entries.length, room, this.options.maxVisible ?? 20);
 		if (visible !== this.visible) {
@@ -244,14 +248,32 @@ export class RowMenu extends Container {
 		this.refresh();
 	}
 
+	private page(direction: 1 | -1): void {
+		const selectableIndices = this.options.entries.flatMap((entry, index) => (selectable(entry) ? [index] : []));
+		if (selectableIndices.length === 0) return;
+		const pos = selectableIndices.indexOf(this.cursor);
+		const step = Math.max(1, this.visible);
+		const nextPos = Math.max(0, Math.min(selectableIndices.length - 1, (pos < 0 ? 0 : pos) + direction * step));
+		this.cursor = selectableIndices[nextPos]!;
+		this.refresh();
+	}
+
 	handleInput(keyData: string): void {
-		const kb = getKeybindings();
+		const kb = this.kb ?? getKeybindings();
 		if (kb.matches(keyData, "tui.select.up")) {
 			this.move(-1);
 			return;
 		}
 		if (kb.matches(keyData, "tui.select.down")) {
 			this.move(1);
+			return;
+		}
+		if (kb.matches(keyData, "tui.select.pageUp")) {
+			this.page(-1);
+			return;
+		}
+		if (kb.matches(keyData, "tui.select.pageDown")) {
+			this.page(1);
 			return;
 		}
 		if (kb.matches(keyData, "tui.select.cancel")) {
@@ -293,7 +315,7 @@ class RowLine {
 		this.line = line;
 	}
 
-	render(width: number): string[] {
+	render(width: number): readonly string[] {
 		if (typeof this.line === "string") return [truncateToWidth(` ${this.line}`, width)];
 		const { head, detail, tail } = this.line;
 		const room = width - 1 - visibleWidth(head) - visibleWidth(tail);
@@ -340,5 +362,5 @@ export async function rowMenu(
 		const row = rows[labels.indexOf(picked)];
 		return row ? { id: row.id } : undefined;
 	}
-	return ctx.ui.custom<RowMenuChoice | undefined>((tui, theme, _kb, done) => new RowMenu(tui, theme, options, done));
+	return ctx.ui.custom<RowMenuChoice | undefined>((tui, theme, kb, done) => new RowMenu(tui, theme, options, done, kb));
 }

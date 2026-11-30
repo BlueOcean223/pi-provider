@@ -19,7 +19,7 @@ export class ThemedText extends Text {
 		this.content = content;
 	}
 
-	override render(width: number): string[] {
+	override render(width: number): readonly string[] {
 		const text = this.content();
 		// setText drops Text's wrap cache, so only call it when the text changed.
 		if (text !== this.last) {

@@ -33,7 +33,7 @@ export interface Screen {
 export type Step = (screen: Screen) => void | Promise<void>;
 
 interface Component {
-	render(width: number): string[];
+	render(width: number): readonly string[];
 	handleInput?(data: string): void;
 	dispose?(): void;
 }

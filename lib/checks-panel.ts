@@ -1,6 +1,6 @@
 import type { ExtensionCommandContext, Theme } from "@earendil-works/pi-coding-agent";
 import { DynamicBorder, keyHint, rawKeyHint } from "@earendil-works/pi-coding-agent";
-import { Container, getKeybindings, Spacer, Text, type TUI } from "@earendil-works/pi-tui";
+import { Container, getKeybindings, type KeybindingsManager, Spacer, Text, type TUI } from "@earendil-works/pi-tui";
 import { blockWindow, otherRows, spareRows } from "./fit.ts";
 import { ThemedText } from "./themed-text.ts";
 
@@ -110,11 +110,13 @@ export function formatLatency(ms: number): string {
 
 /** Exported for tests; use runChecksPanel() to show it. */
 export class ChecksPanel extends Container {
+	readonly capturesViewportInput = true;
 	private readonly tui: TUI;
 	private readonly theme: Theme;
 	private readonly options: ChecksPanelOptions;
 	private readonly checks: PanelCheck[];
 	private readonly finish: (outcome: ChecksPanelOutcome) => void;
+	private readonly kb?: KeybindingsManager;
 	private readonly concurrency: number;
 	/** Marks where the checks go among the children; render() draws them from `blocks`. */
 	private readonly listContainer = new Container();
@@ -123,6 +125,8 @@ export class ChecksPanel extends Container {
 	private blocks: Text[][] = [];
 	/** First check drawn at the last render; a short terminal scrolls from here. */
 	private top = 0;
+	/** Checks shown at the last render; PageUp/PageDown step by this many. */
+	private pageSize = 1;
 	/** Keep the first failure in view until the user scrolls by hand. */
 	private follow = true;
 	private rows: Row[] = [];
@@ -143,6 +147,7 @@ export class ChecksPanel extends Container {
 		theme: Theme,
 		options: ChecksPanelOptions,
 		finish: (outcome: ChecksPanelOutcome) => void,
+		keybindings?: KeybindingsManager,
 	) {
 		super();
 		this.tui = tui;
@@ -150,6 +155,7 @@ export class ChecksPanel extends Container {
 		this.options = options;
 		this.checks = options.checks;
 		this.finish = finish;
+		this.kb = keybindings;
 		this.concurrency = Math.max(1, options.concurrency ?? Number.POSITIVE_INFINITY);
 
 		this.addChild(new DynamicBorder());
@@ -269,6 +275,17 @@ export class ChecksPanel extends Container {
 		this.refresh();
 	}
 
+	private pageCursor(direction: 1 | -1): void {
+		if (this.cursor < 0) return;
+		const pickable = this.rows.flatMap((_row, index) => (this.isPickable(index) ? [index] : []));
+		if (pickable.length === 0) return;
+		const pos = pickable.indexOf(this.cursor);
+		const step = Math.max(1, this.pageSize);
+		const nextPos = Math.max(0, Math.min(pickable.length - 1, (pos < 0 ? 0 : pos) + direction * step));
+		this.cursor = pickable[nextPos]!;
+		this.refresh();
+	}
+
 	summary(): PanelSummary {
 		const passed: string[] = [];
 		const failed: string[] = [];
@@ -347,7 +364,7 @@ export class ChecksPanel extends Container {
 		this.tui.requestRender();
 	}
 
-	override render(width: number): string[] {
+	override render(width: number): readonly string[] {
 		const t = this.theme;
 		const blocks = this.blocks.map((block) => block.flatMap((text) => text.render(width)));
 		const room = spareRows(this.tui.terminal.rows, otherRows(this.children, width, this.listContainer));
@@ -358,6 +375,7 @@ export class ChecksPanel extends Container {
 			this.focusIndex() ?? this.top,
 		);
 		this.top = start;
+		this.pageSize = Math.max(1, end - start);
 		const list = blocks.slice(start, end).flat();
 		if (start > 0 || end < blocks.length) {
 			const parts: string[] = [];
@@ -392,10 +410,10 @@ export class ChecksPanel extends Container {
 		return failed >= 0 ? failed : undefined;
 	}
 
-	/** ↑↓ when there is no row to pick: move the list by one check. */
-	private scroll(direction: 1 | -1): void {
+	/** ↑↓ / PageUp / PageDown when there is no row to pick: move the list by `delta` checks. */
+	private scroll(delta: number): void {
 		this.follow = false;
-		this.top = Math.max(0, this.top + direction);
+		this.top = Math.max(0, Math.min(Math.max(0, this.blocks.length - 1), this.top + delta));
 		this.refresh();
 	}
 
@@ -426,7 +444,7 @@ export class ChecksPanel extends Container {
 	}
 
 	handleInput(keyData: string): void {
-		const kb = getKeybindings();
+		const kb = this.kb ?? getKeybindings();
 		if (kb.matches(keyData, "tui.select.cancel")) {
 			this.close({ kind: "closed", summary: this.summary() });
 			return;
@@ -440,6 +458,16 @@ export class ChecksPanel extends Container {
 		if (kb.matches(keyData, "tui.select.down")) {
 			if (this.cursor >= 0) this.moveCursor(1);
 			else this.scroll(1);
+			return;
+		}
+		if (kb.matches(keyData, "tui.select.pageUp")) {
+			if (this.cursor >= 0) this.pageCursor(-1);
+			else this.scroll(-this.pageSize);
+			return;
+		}
+		if (kb.matches(keyData, "tui.select.pageDown")) {
+			if (this.cursor >= 0) this.pageCursor(1);
+			else this.scroll(this.pageSize);
 			return;
 		}
 		if (kb.matches(keyData, "tui.select.confirm") || keyData === "\n" || keyData === "\r") {
@@ -527,6 +555,6 @@ export async function runChecksPanel(
 	}
 
 	return ctx.ui.custom<ChecksPanelOutcome>(
-		(tui, theme, _kb, done) => new ChecksPanel(tui, theme, options, done),
+		(tui, theme, kb, done) => new ChecksPanel(tui, theme, options, done, kb),
 	);
 }

@@ -12,6 +12,7 @@ import {
 	type Focusable,
 	getKeybindings,
 	Input,
+	type KeybindingsManager as TuiKeybindingsManager,
 	Spacer,
 	Text,
 	type TUI,
@@ -28,15 +29,19 @@ import { ThemedText } from "./themed-text.ts";
  */
 
 class WrapSelectComponent extends Container {
+	readonly capturesViewportInput = true;
 	private selectedIndex = 0;
 	/** First option drawn at the last render; a short terminal scrolls from here. */
 	private top = 0;
+	/** Options shown at the last render; PageUp/PageDown step by this many. */
+	private pageSize = 10;
 	private readonly listContainer = new Container();
 	private readonly tui: TUI;
 	private readonly theme: Theme;
 	private readonly options: string[];
 	private readonly onSelect: (value: string) => void;
 	private readonly onCancel: () => void;
+	private readonly kb?: TuiKeybindingsManager;
 
 	constructor(
 		tui: TUI,
@@ -47,6 +52,7 @@ class WrapSelectComponent extends Container {
 		onSelect: (value: string) => void,
 		onCancel: () => void,
 		initialIndex = 0,
+		keybindings?: TuiKeybindingsManager,
 	) {
 		super();
 		this.tui = tui;
@@ -54,6 +60,7 @@ class WrapSelectComponent extends Container {
 		this.options = options;
 		this.onSelect = onSelect;
 		this.onCancel = onCancel;
+		this.kb = keybindings;
 		this.selectedIndex = Math.min(Math.max(initialIndex, 0), Math.max(options.length - 1, 0));
 		this.addChild(new DynamicBorder());
 		this.addChild(new Spacer(1));
@@ -87,7 +94,7 @@ class WrapSelectComponent extends Container {
 		}
 	}
 
-	override render(width: number): string[] {
+	override render(width: number): readonly string[] {
 		// An option can wrap, so the window is measured in rendered lines.
 		const options = this.listContainer.children.map((option) => option.render(width));
 		const room = spareRows(this.tui.terminal.rows, otherRows(this.children, width, this.listContainer));
@@ -98,6 +105,7 @@ class WrapSelectComponent extends Container {
 			this.selectedIndex,
 		);
 		this.top = start;
+		this.pageSize = Math.max(1, end - start);
 		const list = options.slice(start, end).flat();
 		if (start > 0 || end < options.length) {
 			list.push(this.theme.fg("dim", `   (${this.selectedIndex + 1}/${options.length})`));
@@ -112,7 +120,7 @@ class WrapSelectComponent extends Container {
 	}
 
 	handleInput(keyData: string): void {
-		const kb = getKeybindings();
+		const kb = this.kb ?? getKeybindings();
 		const count = this.options.length;
 		if (kb.matches(keyData, "tui.select.up") || keyData === "k") {
 			this.selectedIndex = (this.selectedIndex - 1 + count) % count;
@@ -120,6 +128,11 @@ class WrapSelectComponent extends Container {
 			this.tui.requestRender();
 		} else if (kb.matches(keyData, "tui.select.down") || keyData === "j") {
 			this.selectedIndex = (this.selectedIndex + 1) % count;
+			this.updateList();
+			this.tui.requestRender();
+		} else if (kb.matches(keyData, "tui.select.pageUp") || kb.matches(keyData, "tui.select.pageDown")) {
+			const delta = kb.matches(keyData, "tui.select.pageUp") ? -this.pageSize : this.pageSize;
+			this.selectedIndex = Math.max(0, Math.min(count - 1, this.selectedIndex + delta));
 			this.updateList();
 			this.tui.requestRender();
 		} else if (kb.matches(keyData, "tui.select.confirm") || keyData === "\n") {
@@ -149,7 +162,7 @@ export async function loopSelect(
 	if (ctx.mode !== "tui") {
 		return ctx.ui.select(title, options);
 	}
-	return ctx.ui.custom<string | undefined>((tui, theme, _kb, done) => {
+	return ctx.ui.custom<string | undefined>((tui, theme, kb, done) => {
 		return new WrapSelectComponent(
 			tui,
 			theme,
@@ -159,6 +172,7 @@ export async function loopSelect(
 			(value) => done(value),
 			() => done(undefined),
 			opts?.initial ? options.indexOf(opts.initial) : 0,
+			kb,
 		);
 	});
 }
@@ -193,6 +207,7 @@ class LoopInputComponent extends Container implements Focusable {
 	private readonly validate?: (value: string) => string | undefined;
 	private readonly onSubmit: (value: string) => void;
 	private readonly onCancel: () => void;
+	private readonly kb?: TuiKeybindingsManager;
 	private _focused = false;
 
 	get focused(): boolean {
@@ -211,6 +226,7 @@ class LoopInputComponent extends Container implements Focusable {
 		opts: LoopInputOptions,
 		onSubmit: (value: string) => void,
 		onCancel: () => void,
+		keybindings?: TuiKeybindingsManager,
 	) {
 		super();
 		this.tui = tui;
@@ -218,6 +234,7 @@ class LoopInputComponent extends Container implements Focusable {
 		this.validate = opts.validate;
 		this.onSubmit = onSubmit;
 		this.onCancel = onCancel;
+		this.kb = keybindings;
 
 		this.input = new Input({
 			placeholder: opts.placeholder,
@@ -252,7 +269,7 @@ class LoopInputComponent extends Container implements Focusable {
 	}
 
 	handleInput(keyData: string): void {
-		const kb = getKeybindings();
+		const kb = this.kb ?? getKeybindings();
 		if (kb.matches(keyData, "tui.select.confirm") || keyData === "\n") {
 			const value = this.input.getValue();
 			const error = this.validate?.(value);
@@ -297,7 +314,7 @@ export async function loopInput(
 			ctx.ui.notify(error, "error");
 		}
 	}
-	return ctx.ui.custom<string | undefined>((tui, theme, _kb, done) => {
+	return ctx.ui.custom<string | undefined>((tui, theme, kb, done) => {
 		return new LoopInputComponent(
 			tui,
 			theme,
@@ -305,12 +322,14 @@ export async function loopInput(
 			opts,
 			(value) => done(value),
 			() => done(undefined),
+			kb,
 		);
 	});
 }
 
 class WrapEditorComponent extends ExtensionEditorComponent {
 	private readonly wrapTui: TUI;
+	private readonly wrapKb?: KeybindingsManager;
 
 	constructor(
 		tui: TUI,
@@ -322,6 +341,7 @@ class WrapEditorComponent extends ExtensionEditorComponent {
 	) {
 		super(tui, keybindings, title, prefill, onSubmit, onCancel);
 		this.wrapTui = tui;
+		this.wrapKb = keybindings;
 	}
 
 	override handleInput(keyData: string): void {
@@ -329,7 +349,7 @@ class WrapEditorComponent extends ExtensionEditorComponent {
 		// ↓ on the last visual row jumps back to the first.
 		const ed = (this as unknown as { editor?: Editor }).editor;
 		if (ed && !ed.isShowingAutocomplete()) {
-			const kb = getKeybindings();
+			const kb = this.wrapKb ?? getKeybindings();
 			const up = kb.matches(keyData, "tui.editor.cursorUp");
 			const down = !up && kb.matches(keyData, "tui.editor.cursorDown");
 			if (up || down) {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
-import type { TUI } from "@earendil-works/pi-tui";
+import { KeybindingsManager, type TUI, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { type ChecksPanelOutcome, ChecksPanel, type CheckResult, type PanelCheck } from "./checks-panel.ts";
 import { HOST_ROWS } from "./fit.ts";
 
@@ -256,8 +256,10 @@ describe("ChecksPanel on a short terminal", () => {
 	const ROWS = 30;
 	const tui = { requestRender() {}, terminal: { rows: ROWS, columns: 100 } } as unknown as TUI;
 	const UP = "\x1b[A";
+	const PAGE_UP = "\x1b[5~";
+	const PAGE_DOWN = "\x1b[6~";
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI escapes
-	const plain = (lines: string[]) => lines.join("\n").replace(/\x1b\[[0-9;]*m/g, "");
+	const plain = (lines: readonly string[]) => lines.join("\n").replace(/\x1b\[[0-9;]*m/g, "");
 	const models = (failing: number[]): PanelCheck[] =>
 		Array.from({ length: 30 }, (_, i) => ({
 			id: `m${i}`,
@@ -291,10 +293,33 @@ describe("ChecksPanel on a short terminal", () => {
 	it("keeps the row being picked in view", async () => {
 		const panel = new ChecksPanel(tui, stubTheme, { title: "t", checks: models([]), pickLabel: "use model" }, () => {});
 		await flush();
+		assert.equal(panel.capturesViewportInput, true);
 		panel.handleInput(UP); // wraps from the first row to the last
 		const lines = plain(panel.render(100)).split("\n");
 		assert.ok(lines.length <= ROWS - HOST_ROWS, `${lines.length} lines on ${ROWS} rows`);
 		assert.ok(lines.some((line) => line.includes("→") && line.includes("(m29)")));
+		panel.dispose();
+	});
+
+	it("pages through checks with PageUp / PageDown and honours injected keybindings", async () => {
+		const customKb = new KeybindingsManager(TUI_KEYBINDINGS, { "tui.select.cancel": "ctrl+q" });
+		const outcomes: ChecksPanelOutcome[] = [];
+		const panel = new ChecksPanel(
+			tui,
+			stubTheme,
+			{ title: "t", checks: models([]), pickLabel: "use model" },
+			(o) => outcomes.push(o),
+			customKb,
+		);
+		await flush();
+		panel.render(100);
+		panel.handleInput(PAGE_DOWN);
+		const afterDown = plain(panel.render(100));
+		assert.ok(!afterDown.includes("→ ✓ Chat test (m0)"), afterDown);
+		panel.handleInput(PAGE_UP);
+		assert.ok(plain(panel.render(100)).includes("→ ✓ Chat test (m0)"));
+		panel.handleInput("\x11"); // Ctrl+Q cancels via injected keybindings
+		assert.equal(outcomes[0]?.kind, "closed");
 		panel.dispose();
 	});
 });

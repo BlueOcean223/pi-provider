@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type ExtensionCommandContext, initTheme } from "@earendil-works/pi-coding-agent";
+import { KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { HOST_ROWS } from "./fit.ts";
 import { loopEditor, loopInput, loopSelect, runWizard, type StepOutcome, type WizardStep } from "./loop-ui.ts";
 
@@ -103,14 +104,14 @@ describe("runWizard", () => {
 const UP = "\x1b[A";
 const DOWN = "\x1b[B";
 const LEFT = "\x1b[D";
+const PAGE_UP = "\x1b[5~";
+const PAGE_DOWN = "\x1b[6~";
 const ENTER = "\r";
 
 /** Opens loopEditor in a stubbed TUI; returns a key sender and the submitted text. */
-function openEditor(prefill: string) {
-	let component: { render(width: number): string[]; handleInput(data: string): void } | undefined;
+function openEditor(prefill: string, kb: KeybindingsManager = new KeybindingsManager(TUI_KEYBINDINGS)) {
+	let component: { render(width: number): readonly string[]; handleInput(data: string): void } | undefined;
 	const tui = { requestRender() {}, stop() {}, start() {}, terminal: { rows: 40, columns: 80 } };
-	// Only the app-level Ctrl+G binding goes through this manager.
-	const kb = { matches: () => false };
 	const ctx = {
 		mode: "tui",
 		ui: {
@@ -153,11 +154,21 @@ describe("loopEditor wrap-around", () => {
 		ed.press(UP, DOWN, "Z", ENTER);
 		assert.equal(await ed.result, `short\n${long}Z`);
 	});
+
+	it("uses the host-injected keybindings for wrap-around cursor movement", async () => {
+		const customKb = new KeybindingsManager(TUI_KEYBINDINGS, {
+			"tui.editor.cursorDown": "ctrl+n",
+			"tui.editor.cursorUp": "ctrl+p",
+		});
+		const ed = openEditor("aaaa\nbb\ncccccc", customKb);
+		ed.press("\x0e", "Z", "\x10", "Y", ENTER); // Ctrl+N wraps down, Ctrl+P wraps up
+		assert.equal(await ed.result, "aaaaZ\nbb\ncccccYc");
+	});
 });
 
 /** Opens loopInput in a stubbed TUI. */
-function openInput(opts: Parameters<typeof loopInput>[2]) {
-	let component: { render(width: number): string[]; handleInput(data: string): void } | undefined;
+function openInput(opts: Parameters<typeof loopInput>[2], kb?: KeybindingsManager) {
+	let component: { render(width: number): readonly string[]; handleInput(data: string): void } | undefined;
 	const tui = { requestRender() {} };
 	const theme = { fg: (_c: string, t: string) => t, bold: (t: string) => t };
 	const ctx = {
@@ -165,7 +176,7 @@ function openInput(opts: Parameters<typeof loopInput>[2]) {
 		ui: {
 			custom: (factory: (...args: unknown[]) => typeof component) =>
 				new Promise((resolve) => {
-					component = factory(tui, theme, undefined, resolve);
+					component = factory(tui, theme, kb, resolve);
 				}),
 		},
 	} as unknown as ExtensionCommandContext;
@@ -213,12 +224,21 @@ describe("loopInput", () => {
 		} as unknown as ExtensionCommandContext;
 		assert.equal(await loopInput(ctx, "t", { initial: "keep-me" }), "keep-me");
 	});
+
+	it("uses the host-injected keybindings for cancel", async () => {
+		const customKb = new KeybindingsManager(TUI_KEYBINDINGS, { "tui.select.cancel": "ctrl+q" });
+		const input = openInput({ initial: "https://a.test" }, customKb);
+		input.press("\x11"); // Ctrl+Q
+		assert.equal(await input.result, undefined);
+	});
 });
 
 describe("loopSelect on a short terminal", () => {
 	it("leaves Pi its rows and follows the cursor round the wrap", async () => {
 		const ROWS = 20;
-		let component: { render(width: number): string[]; handleInput(data: string): void } | undefined;
+		let component:
+			| { capturesViewportInput?: boolean; render(width: number): readonly string[]; handleInput(data: string): void }
+			| undefined;
 		const tui = { requestRender() {}, terminal: { rows: ROWS, columns: 80 } };
 		const theme = { fg: (_c: string, t: string) => t, bold: (t: string) => t };
 		const ctx = {
@@ -233,13 +253,44 @@ describe("loopSelect on a short terminal", () => {
 		const options = Array.from({ length: 14 }, (_, i) => `provider-${i}`);
 		void loopSelect(ctx, "Built-in provider", options);
 
+		assert.equal(component!.capturesViewportInput, true);
 		const first = component!.render(80);
 		assert.ok(first.length <= ROWS - HOST_ROWS, `${first.length} lines on ${ROWS} rows`);
 		assert.ok(first.some((line) => line.includes("→ provider-0")));
+
+		component!.handleInput(PAGE_DOWN);
+		const paged = component!.render(80);
+		assert.ok(!paged.some((line) => line.includes("→ provider-0")));
+
+		component!.handleInput(PAGE_UP);
+		assert.ok(component!.render(80).some((line) => line.includes("→ provider-0")));
 
 		component!.handleInput(UP); // wraps to the last option
 		const wrapped = component!.render(80);
 		assert.ok(wrapped.length <= ROWS - HOST_ROWS);
 		assert.ok(wrapped.some((line) => line.includes("→ provider-13")));
+	});
+
+	it("uses the host-injected keybindings", async () => {
+		const customKb = new KeybindingsManager(TUI_KEYBINDINGS, {
+			"tui.select.down": "ctrl+n",
+			"tui.select.confirm": "ctrl+y",
+		});
+		let component: { render(width: number): readonly string[]; handleInput(data: string): void } | undefined;
+		const tui = { requestRender() {}, terminal: { rows: 40, columns: 80 } };
+		const theme = { fg: (_c: string, t: string) => t, bold: (t: string) => t };
+		const ctx = {
+			mode: "tui",
+			ui: {
+				custom: (factory: (...args: unknown[]) => typeof component) =>
+					new Promise((resolve) => {
+						component = factory(tui, theme, customKb, resolve);
+					}),
+			},
+		} as unknown as ExtensionCommandContext;
+		const picked = loopSelect(ctx, "Pick", ["one", "two"]);
+		component!.handleInput("\x0e"); // Ctrl+N → "two"
+		component!.handleInput("\x19"); // Ctrl+Y → confirm
+		assert.equal(await picked, "two");
 	});
 });

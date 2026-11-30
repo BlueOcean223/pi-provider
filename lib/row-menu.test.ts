@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
-import type { TUI } from "@earendil-works/pi-tui";
+import { KeybindingsManager, type TUI, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { HOST_ROWS } from "./fit.ts";
 import { type RowMenuChoice, RowMenu, type RowMenuOptions } from "./row-menu.ts";
 
@@ -10,6 +10,8 @@ const stubTheme = { fg: (_c: string, t: string) => t, bold: (t: string) => t } a
 const stubTui = { requestRender() {}, terminal: { rows: 40, columns: 100 } } as unknown as TUI;
 const UP = "\x1b[A";
 const DOWN = "\x1b[B";
+const PAGE_UP = "\x1b[5~";
+const PAGE_DOWN = "\x1b[6~";
 const ENTER = "\r";
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI escapes
 const plain = (menu: RowMenu) => menu.render(100).join("\n").replace(/\x1b\[[0-9;]*m/g, "");
@@ -101,6 +103,42 @@ describe("RowMenu", () => {
 		const { menu, chosen } = open({});
 		menu.handleInput("\x1b");
 		assert.deepEqual(chosen, [undefined]);
+	});
+
+	it("captures fullscreen viewport keys and honours injected keybindings", () => {
+		const customKb = new KeybindingsManager(TUI_KEYBINDINGS, {
+			"tui.select.down": "ctrl+n",
+			"tui.select.confirm": "ctrl+y",
+		});
+		const chosen: Array<RowMenuChoice | undefined> = [];
+		const menu = new RowMenu(
+			stubTui,
+			stubTheme,
+			{
+				title: "t",
+				entries: [
+					{ id: "a", label: "Alpha" },
+					{ id: "b", label: "Beta" },
+				],
+			},
+			(choice) => chosen.push(choice),
+			customKb,
+		);
+		assert.equal(menu.capturesViewportInput, true);
+		menu.handleInput("\x0e"); // Ctrl+N → b
+		menu.handleInput("\x19"); // Ctrl+Y → confirm
+		assert.deepEqual(chosen, [{ id: "b" }]);
+	});
+
+	it("pages through selectable rows with PageDown / PageUp", () => {
+		const entries = Array.from({ length: 20 }, (_, i) => ({ id: `r${i}`, label: `row-${i}` }));
+		const { menu } = open({ entries, maxVisible: 5 });
+		menu.render(100);
+		assert.equal(menu.focusedRow?.id, "r0");
+		menu.handleInput(PAGE_DOWN);
+		assert.equal(menu.focusedRow?.id, "r5");
+		menu.handleInput(PAGE_UP);
+		assert.equal(menu.focusedRow?.id, "r0");
 	});
 });
 

@@ -89,13 +89,13 @@ interface SettingsListInternals {
 	theme: SettingsListTheme;
 	submenuComponent: {
 		handleInput?: (data: string) => void;
-		render: (width: number) => string[];
+		render: (width: number) => readonly string[];
 	} | null;
 	searchEnabled: boolean;
 	searchInput?: {
 		handleInput: (data: string) => void;
 		getValue: () => string;
-		render: (width: number) => string[];
+		render: (width: number) => readonly string[];
 	};
 	activateItem?: () => void;
 }
@@ -200,7 +200,7 @@ export class MultiSelectList extends SettingsList {
 	}
 
 	/** Checklist rendering — replaces the base class's settings-style rows. */
-	override render(width: number): string[] {
+	override render(width: number): readonly string[] {
 		const internals = this.asInternals();
 		// A submenu (not used by this list) renders itself while open.
 		if (internals.submenuComponent) {
@@ -423,7 +423,8 @@ export async function checkboxSelect(
 		container.addChild(settingsList);
 
 		return {
-			render(width: number) {
+			capturesViewportInput: true,
+			render(width: number): readonly string[] {
 				settingsList.setRoom(spareRows(tui.terminal.rows, header.render(width).length));
 				return container.render(width);
 			},

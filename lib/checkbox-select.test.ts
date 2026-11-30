@@ -183,14 +183,14 @@ const ansiTheme = {
 type TestTheme = typeof passThroughTheme;
 
 /** Render the whole checkbox screen for a scripted `ui.custom`. */
-function renderPanel(options: {
+function mountPanel(options: {
 	width: number;
 	title?: string;
 	notes?: string[];
 	items?: CheckboxItem[];
 	theme?: TestTheme;
-}): string[] {
-	let component: { render(width: number): string[] } | undefined;
+}) {
+	let component: { capturesViewportInput?: boolean; render(width: number): readonly string[] } | undefined;
 	const tui = { requestRender() {}, terminal: { rows: 40, columns: options.width } };
 	const ctx = {
 		mode: "tui",
@@ -210,10 +210,14 @@ function renderPanel(options: {
 		],
 		{ notes: options.notes },
 	);
-	return component!.render(options.width);
+	return component!;
 }
 
-function widest(lines: string[]): number {
+function renderPanel(options: Parameters<typeof mountPanel>[0]): readonly string[] {
+	return mountPanel(options).render(options.width);
+}
+
+function widest(lines: readonly string[]): number {
 	return Math.max(...lines.map((line) => visibleWidth(line)));
 }
 
@@ -237,7 +241,7 @@ describe("checkboxSelect header width", () => {
 	})}) — showing configured models only`;
 
 	/** The note's own lines: everything between the title and the status line. */
-	function noteLines(lines: string[], title: string): string[] {
+	function noteLines(lines: readonly string[], title: string): string[] {
 		const start = lines.findIndex((line) => line.includes(title));
 		const end = lines.findIndex((line, index) => index > start && /\d+\/\d+ selected/.test(line));
 		return start < 0 || end < 0 ? [] : lines.slice(start + 1, end);
@@ -303,5 +307,10 @@ describe("MultiSelectList room", () => {
 		list.setRoom(40 - HOST_ROWS);
 		const rows = list.render(60).filter((line) => line.includes("model-"));
 		assert.equal(rows.length, 30);
+	});
+
+	it("captures fullscreen viewport keys on the checkboxSelect wrapper", () => {
+		const panel = mountPanel({ width: 80 });
+		assert.equal(panel.capturesViewportInput, true);
 	});
 });

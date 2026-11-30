@@ -104,7 +104,7 @@ describe("theme switch while a dialog is open", () => {
 
 	it("loopSelect restyles its options", () => {
 		const { theme, switchTo } = switchableTheme();
-		const select = mount<{ render(width: number): string[]; invalidate(): void }>(
+		const select = mount<{ render(width: number): readonly string[]; invalidate(): void }>(
 			(ctx) => loopSelect(ctx, "Pick", ["one", "two"]),
 			theme,
 		);
@@ -119,7 +119,7 @@ describe("theme switch while a dialog is open", () => {
 
 	it("loopInput restyles its title and inline error", () => {
 		const { theme, switchTo } = switchableTheme();
-		const input = mount<{ render(width: number): string[]; invalidate(): void; handleInput(data: string): void }>(
+		const input = mount<{ render(width: number): readonly string[]; invalidate(): void; handleInput(data: string): void }>(
 			(ctx) => loopInput(ctx, "Base URL", { hint: ["ends in /v1"], validate: () => "required" }),
 			theme,
 		);
