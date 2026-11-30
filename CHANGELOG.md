@@ -2,8 +2,24 @@
 
 ## [Unreleased]
 
+### Added
+
+- Protocol-tailored `Compat` presets and editing for all protocols (`openai-completions`, `openai-responses`, `anthropic-messages`, `google-generative-ai`, and proxied built-ins), covering newer pi 1.5–1.7 flags (`requiresNonNullAssistantContent`, `requiresToolsWithToolHistory`, `promptCacheKeyMode`, `supportsMaxOutputTokens`, `supportsMessageThreads`, `supportsStrictMode`).
+- Compat error hints for rejected `max_output_tokens` and `prompt_cache_key` fields.
+
+### Changed
+
+- Removed the now no-op `supportsDeveloperRole: false` preset from `openai-completions` (the default for non-OpenAI endpoints since pi 1.6.0) while keeping it on `openai-responses`.
+- Preserved `cost.imageOutput` (pi 1.7.0) when enriching and syncing model metadata.
+- Treated `azure` and `radius` as low-priority multi-vendor catalogs when matching official model metadata.
+
 ### Fixed
 
+- Updated TUI component `render()` signatures to `readonly string[]` for pi 1.6.0+ compatibility.
+- Allowed `xhigh` (and `extra_high`) for Google Generative AI models in `reportedThinking()` now that pi 1.6.1 supports `xhigh` on Gemini 4 models.
+- Surfaced `models.json` schema validation errors from `modelRegistry.getError()` after saving, and stripped leading UTF-8 BOMs when reading `models.json`.
+- Reported unresolved stored `!command` credentials in `auth.json` accurately (pi 1.6.1) instead of describing them as active `/login` tokens.
+- Captured fullscreen viewport input (`capturesViewportInput: true`), handled `tui.select.pageUp`/`pageDown`, and used pi's injected `KeybindingsManager` across custom panels.
 - Models from the Magpie gateway that the official catalog does not know now take the image input (`modalities.input`), name (`display_name`), reply limit (`max_output_tokens`) and thinking levels (`reasoning`, `reasoning_levels`) its `/v1/models` reports, instead of text-only, a 16k reply limit and no thinking. pi offers only the thinking levels the model lists; turning thinking off sends `none` when the model lists it, and on Anthropic Messages the level is sent as an effort, so max is no longer asked as high ([#3](https://github.com/BlueOcean223/pi-provider/issues/3))
 - Groq's `context_window` is read as the context window
 
