@@ -208,6 +208,29 @@ describe("refreshModelEntries", () => {
 
 		assert.deepEqual(existing, snapshot);
 	});
+
+	it("preserves existing cost.imageOutput (including 0) when incoming cost omits it", () => {
+		const existing: ModelEntry[] = [
+			{
+				id: "claude-opus-4-6",
+				cost: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25, imageOutput: 0 },
+			},
+		];
+		const withCost = (id: string): ModelEntry | undefined =>
+			id === "claude-opus-4-6"
+				? { id, cost: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25, tiers: [{ inputTokensAbove: 200_000 }] } }
+				: undefined;
+
+		const result = refreshModelEntries(existing, withCost);
+		assert.deepEqual(result.models[0]!.cost, {
+			input: 5,
+			output: 25,
+			cacheRead: 0.5,
+			cacheWrite: 6.25,
+			imageOutput: 0,
+			tiers: [{ inputTokensAbove: 200_000 }],
+		});
+	});
 });
 
 describe("formatRefreshChange", () => {

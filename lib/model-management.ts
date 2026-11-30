@@ -125,6 +125,17 @@ export function formatRefreshChange(change: ModelRefreshChange): string {
 	return `${change.id}: ${change.field} ${summarizeValue(change.from)} → ${summarizeValue(change.to)}`;
 }
 
+function mergeCost(existing: ModelEntry["cost"], incoming: ModelEntry["cost"]): ModelEntry["cost"] {
+	if (!incoming) return incoming;
+	if (incoming.imageOutput !== undefined || existing?.imageOutput === undefined) return incoming;
+	const { tiers, ...rest } = incoming;
+	return {
+		...rest,
+		imageOutput: existing.imageOutput,
+		...(tiers !== undefined ? { tiers } : {}),
+	};
+}
+
 /**
  * Re-enrich configured models against the official catalog, updating only
  * refreshable metadata fields (see REFRESHABLE_FIELDS). Id, name, api and any
@@ -132,6 +143,7 @@ export function formatRefreshChange(change: ModelRefreshChange): string {
  * not know about survive. Fields equal in both entries are left alone, and a
  * field the enriched entry no longer carries (e.g. compat disappeared
  * upstream) is removed from the configured entry so stale flags do not linger.
+ * A user-set cost.imageOutput survives when the catalog does not provide one.
  */
 export function refreshModelEntries(
 	existing: ModelEntry[],
@@ -152,7 +164,7 @@ export function refreshModelEntries(
 		const next: ModelEntry = { ...model };
 		for (const field of REFRESHABLE_FIELDS) {
 			const from = model[field];
-			const to = enriched[field];
+			const to = field === "cost" ? mergeCost(model.cost, enriched.cost) : enriched[field];
 			if (JSON.stringify(from ?? null) === JSON.stringify(to ?? null)) continue;
 			changes.push({ id: model.id, field, from, to });
 			if (to === undefined) delete next[field];

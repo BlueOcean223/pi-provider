@@ -34,9 +34,12 @@ describe("reportedThinking", () => {
 
 	it("keeps Google to the levels its API takes, by their standard names", () => {
 		assert.deepEqual(reportedThinking(["none", "light", "high", "xhigh", "max"], "google-generative-ai"), {
-			thinkingLevelMap: { minimal: null, low: "low", medium: null, high: "high" },
+			thinkingLevelMap: { minimal: null, low: "low", medium: null, high: "high", xhigh: "xhigh" },
 		});
-		assert.deepEqual(reportedThinking(["xhigh", "max"], "google-generative-ai"), {});
+		assert.deepEqual(reportedThinking(["extra_high", "max"], "google-generative-ai"), {
+			thinkingLevelMap: { minimal: null, low: null, medium: null, high: null, xhigh: "xhigh" },
+		});
+		assert.deepEqual(reportedThinking(["max"], "google-generative-ai"), {});
 	});
 
 	it("gives nothing when no listed level is one pi can send", () => {
@@ -120,10 +123,11 @@ describe("requests pi sends for a model with reported levels", () => {
 	});
 
 	it("Google: every offered level resolves, none throws", async () => {
-		for (const level of ["low", "medium", "high"] as const) {
-			const body = await payload("google-generative-ai", level);
+		const levels = ["none", "low", "medium", "high", "extra_high", "max"];
+		for (const level of ["low", "medium", "high", "xhigh"] as const) {
+			const body = await payload("google-generative-ai", level, levels);
 			assert.ok(body.config, `${level}: ${JSON.stringify(body)}`);
 		}
-		await payload("google-generative-ai", undefined);
+		await payload("google-generative-ai", undefined, levels);
 	});
 });

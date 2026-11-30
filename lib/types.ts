@@ -21,6 +21,7 @@ export interface ModelEntry {
 		output: number;
 		cacheRead: number;
 		cacheWrite: number;
+		imageOutput?: number;
 		tiers?: unknown[];
 	};
 	compat?: Record<string, unknown>;

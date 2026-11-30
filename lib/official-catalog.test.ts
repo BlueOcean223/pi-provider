@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { refreshModelEntries } from "./model-management.ts";
 import { enrichModelEntry, matchOfficialModel } from "./official-catalog.ts";
 import type { OfficialModelMeta } from "./official-catalog.ts";
+import type { ModelEntry } from "./types.ts";
 
 const opus46: OfficialModelMeta = {
 	id: "claude-opus-4-6",
@@ -223,5 +225,112 @@ describe("matchOfficialModel", () => {
 			matchOfficialModel([opus45, opus46], "us.anthropic.claude-opus-4-5-20251101-v1:0")?.id,
 			"claude-opus-4-5",
 		);
+	});
+
+	it("ranks azure and radius below first-party catalogs", () => {
+		// Neutral model id not covered by guessFamily, so LOW_PRIORITY_PROVIDERS
+		// alone decides the winner even when the aggregator has richer metadata
+		// and a matching preferredApi.
+		const firstParty: OfficialModelMeta = {
+			id: "acme-pro-1",
+			provider: "acme",
+			api: "openai-responses",
+		};
+		const azure: OfficialModelMeta = {
+			id: "acme-pro-1",
+			provider: "azure",
+			api: "openai-completions",
+			reasoning: true,
+			thinkingLevelMap: { high: "high" },
+			contextWindow: 200_000,
+		};
+		const radius: OfficialModelMeta = {
+			id: "acme-pro-1",
+			provider: "radius",
+			api: "pi-messages",
+			reasoning: true,
+			thinkingLevelMap: { high: "high" },
+			contextWindow: 200_000,
+		};
+
+		assert.equal(matchOfficialModel([azure, firstParty], "acme-pro-1", "openai-completions")?.provider, "acme");
+		assert.equal(matchOfficialModel([radius, firstParty], "acme-pro-1", "openai-completions")?.provider, "acme");
+		// Multi-vendor models on Radius also yield to their first-party catalog.
+		const radiusOpus: OfficialModelMeta = { ...opus46, provider: "radius", api: "pi-messages" };
+		assert.equal(matchOfficialModel([radiusOpus, opus46], "claude-opus-4-6")?.provider, "anthropic");
+	});
+});
+
+describe("cost.imageOutput preservation", () => {
+	const withImageCost: OfficialModelMeta = {
+		id: "gemini-3-pro-image",
+		provider: "google",
+		api: "google-generative-ai",
+		cost: { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 0, imageOutput: 120 },
+	};
+
+	it("copies cost.imageOutput from official metadata when present", () => {
+		const r = enrichModelEntry([withImageCost], "gemini-3-pro-image", "google-generative-ai");
+		assert.equal(r.status, "matched");
+		assert.deepEqual(r.entry.cost, {
+			input: 2,
+			output: 12,
+			cacheRead: 0.2,
+			cacheWrite: 0,
+			imageOutput: 120,
+		});
+
+		const zeroImageCost: OfficialModelMeta = {
+			...withImageCost,
+			cost: { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 0, imageOutput: 0 },
+		};
+		assert.equal(enrichModelEntry([zeroImageCost], "gemini-3-pro-image").entry.cost?.imageOutput, 0);
+	});
+
+	it("preserves user-set cost.imageOutput during refresh when the catalog omits it", () => {
+		const existing: ModelEntry[] = [
+			{
+				id: "claude-opus-4-6",
+				name: "Claude Opus 4.6",
+				reasoning: true,
+				input: ["text", "image"],
+				contextWindow: 1_000_000,
+				maxTokens: 128_000,
+				cost: { input: 10, output: 25, cacheRead: 0.5, cacheWrite: 6.25, imageOutput: 40 },
+				thinkingLevelMap: { max: "max" },
+				compat: { forceAdaptiveThinking: true, supportsStrictTools: true },
+			},
+		];
+		const enrich = (id: string, name?: string) => {
+			const r = enrichModelEntry([opus46], id, "anthropic-messages", name);
+			return r.status === "matched" ? r.entry : undefined;
+		};
+
+		const refreshed = refreshModelEntries(existing, enrich);
+		assert.deepEqual(refreshed.models[0]!.cost, {
+			input: 5,
+			output: 25,
+			cacheRead: 0.5,
+			cacheWrite: 6.25,
+			imageOutput: 40,
+		});
+		// Re-running once synced produces no spurious diff from the preserved imageOutput.
+		assert.deepEqual(refreshModelEntries(refreshed.models, enrich).changes, []);
+	});
+
+	it("updates cost.imageOutput during refresh when the official catalog provides one", () => {
+		const existing: ModelEntry[] = [
+			{
+				id: "gemini-3-pro-image",
+				cost: { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 0, imageOutput: 40 },
+			},
+		];
+		const enrich = (id: string, name?: string) => {
+			const r = enrichModelEntry([withImageCost], id, "google-generative-ai", name);
+			return r.status === "matched" ? r.entry : undefined;
+		};
+
+		const refreshed = refreshModelEntries(existing, enrich);
+		assert.equal(refreshed.models[0]!.cost?.imageOutput, 120);
 	});
 });

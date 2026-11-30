@@ -6,7 +6,7 @@ type ThinkingLevelMap = NonNullable<ModelEntry["thinkingLevelMap"]>;
 const PI_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 /** The levels pi's Google APIs can send (resolveGoogleThinkingLevel throws on any other). */
-const GOOGLE_LEVELS = new Set(["minimal", "low", "medium", "high"]);
+const GOOGLE_LEVELS = new Set(["minimal", "low", "medium", "high", "xhigh"]);
 
 /** Vendor words Magpie lists as they are, each with the level it is (its catalog's EffortAliases). */
 const EFFORT_ALIASES: Record<string, string> = { light: "low", extra_high: "xhigh" };
@@ -33,7 +33,7 @@ export interface ReportedThinking {
  *   the level as `output_config.effort`. Without it pi sends a thinking
  *   budget, which is the same for high, xhigh and max (Magpie reads 16384
  *   as high). Off is already sent as `thinking: { type: "disabled" }`.
- * - Google: only minimal through high, by their standard names, which is
+ * - Google: only minimal through xhigh, by their standard names, which is
  *   all pi's Google APIs accept. Off is a thinking budget of 0.
  *
  * Empty when no listed level is one pi can send.

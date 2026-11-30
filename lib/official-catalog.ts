@@ -15,6 +15,7 @@ export interface OfficialModelMeta {
 		output: number;
 		cacheRead: number;
 		cacheWrite: number;
+		imageOutput?: number;
 		tiers?: unknown[];
 	};
 	contextWindow?: number;
@@ -98,8 +99,10 @@ const LOW_PRIORITY_PROVIDERS = new Set([
 	"vercel-ai-gateway",
 	"amazon-bedrock",
 	"huggingface",
+	"azure",
 	"azure-openai-responses",
 	"google-vertex",
+	"radius",
 ]);
 
 function normalizeId(id: string): string {
@@ -380,6 +383,7 @@ export function enrichModelEntry(
 					output: official.cost.output ?? 0,
 					cacheRead: official.cost.cacheRead ?? 0,
 					cacheWrite: official.cost.cacheWrite ?? 0,
+					...(official.cost.imageOutput !== undefined ? { imageOutput: official.cost.imageOutput } : {}),
 					...(official.cost.tiers ? { tiers: official.cost.tiers } : {}),
 				}
 			: { ...DEFAULT_META.cost },
