@@ -1,14 +1,14 @@
 import type { ProviderApi } from "./types.ts";
 
 /**
- * Map a failed chat test to the OpenAI compat flag that would fix it.
+ * Map a failed chat test to the compat flag that would fix it.
  *
  * pi's docs ask for compat flags to describe *verified* endpoint differences,
  * not guesses made up front, so the add flow no longer asks for a compat preset.
- * Instead the test sends a request shaped like pi's own (system prompt as the
- * `developer` role for reasoning models, reasoning_effort, pi's max-token
- * field) and, when the relay rejects one of those fields, the panel offers the
- * matching flag.
+ * Instead the test sends a request shaped like pi's own (system prompt — sent
+ * as `developer` on OpenAI Responses and OpenAI-hosted Chat Completions —
+ * reasoning_effort, pi's max-token field) and, when the relay rejects one of
+ * those fields, the panel offers the matching flag.
  */
 
 export interface CompatFix {
@@ -45,6 +45,16 @@ const RULES: Rule[] = [
 		test: /max_completion_tokens/i,
 		fix: { compat: { maxTokensField: "max_tokens" }, reason: "relay rejects max_completion_tokens" },
 		apis: ["openai-completions"],
+	},
+	{
+		test: /max_output_tokens/i,
+		fix: { compat: { supportsMaxOutputTokens: false }, reason: "relay rejects max_output_tokens" },
+		apis: ["openai-responses"],
+	},
+	{
+		test: /prompt_cache_key/i,
+		fix: { compat: { promptCacheKeyMode: "disabled" }, reason: "relay rejects prompt_cache_key" },
+		apis: ["openai-completions", "openai-responses"],
 	},
 	{
 		test: /stream_options|include_usage/i,

@@ -8,6 +8,11 @@ export function getModelsPath(): string {
 	return join(getAgentDir(), "models.json");
 }
 
+/** Remove an optional leading UTF-8 BOM (mirrors pi's model-config.ts). */
+function stripBom(input: string): string {
+	return input.startsWith("\uFEFF") ? input.slice(1) : input;
+}
+
 /**
  * Strip `//` line comments and trailing commas, leaving string literals
  * untouched. Mirrors pi's own models.json parsing (utils/json.ts): pi accepts
@@ -23,7 +28,7 @@ function stripJsonComments(input: string): string {
 export function modelsFileHasJsonc(path = getModelsPath()): boolean {
 	if (!existsSync(path)) return false;
 	try {
-		const raw = readFileSync(path, "utf8");
+		const raw = stripBom(readFileSync(path, "utf8"));
 		return stripJsonComments(raw) !== raw;
 	} catch {
 		return false;
@@ -39,7 +44,7 @@ export function readModelsFileRaw(path = getModelsPath()): string | undefined {
 /** Returns an error message if `text` isn't valid models.json (JSONC allowed), else null. */
 export function validateModelsText(text: string): string | null {
 	try {
-		const parsed = JSON.parse(stripJsonComments(text)) as ModelsFile;
+		const parsed = JSON.parse(stripJsonComments(stripBom(text))) as ModelsFile;
 		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
 			return "Top-level value must be an object";
 		}
@@ -74,7 +79,7 @@ export function readModelsFile(path = getModelsPath()): ModelsFile {
 		return { providers: {} };
 	}
 	try {
-		const raw = readFileSync(path, "utf8");
+		const raw = stripBom(readFileSync(path, "utf8"));
 		const parsed = JSON.parse(stripJsonComments(raw)) as ModelsFile;
 		if (!parsed.providers || typeof parsed.providers !== "object") {
 			parsed.providers = {};

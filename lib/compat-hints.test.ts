@@ -39,6 +39,29 @@ describe("suggestCompatFix", () => {
 		assert.equal(suggestCompatFix("openai-completions", 401, "invalid api key"), undefined);
 	});
 
+	it("maps rejected max_output_tokens and prompt_cache_key to their compat flags", () => {
+		assert.deepEqual(
+			suggestCompatFix("openai-responses", 400, "Unknown parameter: 'max_output_tokens'")?.compat,
+			{ supportsMaxOutputTokens: false },
+		);
+		assert.equal(
+			suggestCompatFix("openai-completions", 400, "Unknown parameter: 'max_output_tokens'"),
+			undefined,
+		);
+		assert.deepEqual(
+			suggestCompatFix("openai-completions", 400, "Unrecognized request argument: prompt_cache_key")?.compat,
+			{ promptCacheKeyMode: "disabled" },
+		);
+		assert.deepEqual(
+			suggestCompatFix("openai-responses", 400, "Unsupported parameter: 'prompt_cache_key'")?.compat,
+			{ promptCacheKeyMode: "disabled" },
+		);
+		assert.equal(
+			suggestCompatFix("anthropic-messages", 400, "Unsupported parameter: 'prompt_cache_key'"),
+			undefined,
+		);
+	});
+
 	it("knows when a fix is already in place", () => {
 		const fix = suggestCompatFix("openai-completions", 400, "developer role")!;
 		assert.equal(compatAlreadyApplied({ supportsDeveloperRole: false }, fix), true);

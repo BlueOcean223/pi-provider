@@ -109,42 +109,93 @@ export async function promptProviderId(ctx: Ctx, current: string): Promise<strin
 	return raw === undefined ? undefined : sanitizeProviderId(raw);
 }
 
-const COMPAT_PRESETS: Array<{ label: string; compat: Record<string, unknown> | undefined }> = [
-	{ label: "None — pi defaults", compat: undefined },
-	{ label: "Relay rejects the developer role", compat: { supportsDeveloperRole: false } },
-	{
-		label: "Strict OpenAI-compatible server (no developer role, no reasoning_effort)",
-		compat: { supportsDeveloperRole: false, supportsReasoningEffort: false },
-	},
-];
+export interface CompatPreset {
+	label: string;
+	compat: Record<string, unknown> | undefined;
+}
+
+const CLEAR_COMPAT: CompatPreset = { label: "Clear compat — pi defaults", compat: undefined };
+
+const COMPAT_PRESETS_BY_API: Record<ProviderApi, readonly CompatPreset[]> = {
+	"openai-completions": [
+		{ label: "No reasoning_effort", compat: { supportsReasoningEffort: false } },
+		{ label: "Legacy max_tokens field", compat: { maxTokensField: "max_tokens" } },
+		{
+			label: "Strict OpenAI-compatible server (no reasoning_effort, max_tokens)",
+			compat: { supportsReasoningEffort: false, maxTokensField: "max_tokens" },
+		},
+		{
+			label: "Empty-string assistant content (instead of null)",
+			compat: { requiresNonNullAssistantContent: true },
+		},
+		{
+			label: "Send empty tools array when history has tool calls",
+			compat: { requiresToolsWithToolHistory: true },
+		},
+		{ label: "Disable prompt_cache_key", compat: { promptCacheKeyMode: "disabled" } },
+	],
+	"openai-responses": [
+		{ label: "Relay rejects the developer role", compat: { supportsDeveloperRole: false } },
+		{ label: "Omit max_output_tokens", compat: { supportsMaxOutputTokens: false } },
+		{ label: "Disable prompt_cache_key", compat: { promptCacheKeyMode: "disabled" } },
+	],
+	"anthropic-messages": [
+		{ label: "Enable message threads (server-side continuation)", compat: { supportsMessageThreads: true } },
+		{ label: "Disable message threads", compat: { supportsMessageThreads: false } },
+		{ label: "No cache_control on tools", compat: { supportsCacheControlOnTools: false } },
+		{ label: "Force adaptive thinking", compat: { forceAdaptiveThinking: true } },
+		{ label: "Omit temperature parameter", compat: { supportsTemperature: false } },
+	],
+	"google-generative-ai": [
+		{
+			label: "Enable strict tool schemas (Gemini 3+ under a custom id)",
+			compat: { supportsStrictMode: true },
+		},
+	],
+};
 const EDIT_JSON = "Edit as JSON…";
 
+export function compatPresetsForApi(api: ProviderApi | undefined): CompatPreset[] {
+	return [CLEAR_COMPAT, ...(api ? COMPAT_PRESETS_BY_API[api] : [])];
+}
+
+function canonicalCompat(value: Record<string, unknown> | undefined): string {
+	const entries = Object.entries(value ?? {}).sort(([a], [b]) => a.localeCompare(b));
+	return JSON.stringify(Object.fromEntries(entries));
+}
+
 function sameCompat(a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined): boolean {
-	return JSON.stringify(a ?? {}) === JSON.stringify(b ?? {});
+	return canonicalCompat(a) === canonicalCompat(b);
 }
 
 /**
- * Provider-level OpenAI compat flags. Only offered on existing providers: the
- * test panel suggests the right flag when a relay rejects a request field, so
- * nobody has to guess these up front.
+ * Provider-level compat flags, tailored to the provider's API protocol.
+ * Only offered on existing providers: the test panel suggests the right flag
+ * when a relay rejects a request field, so nobody has to guess these up front.
  */
 export async function promptCompat(
 	ctx: Ctx,
 	current: Record<string, unknown> | undefined,
+	api?: ProviderApi,
 ): Promise<{ value: Record<string, unknown> | undefined } | undefined> {
-	const preset = COMPAT_PRESETS.find((p) => sameCompat(p.compat, current));
-	const options = COMPAT_PRESETS.map((p) => p.label);
+	const presets = compatPresetsForApi(api);
+	const preset = presets.find((p) => sameCompat(p.compat, current));
+	const options = presets.map((p) => p.label);
 	const customLabel = preset ? undefined : `Keep current (${formatCompat(current)})`;
 	if (customLabel) options.push(customLabel);
 	options.push(EDIT_JSON);
 
-	const picked = await loopSelect(ctx, "OpenAI compatibility flags", options, {
+	const title = api ? `${API_LABELS[api]} compatibility flags` : "Compatibility flags";
+	const picked = await loopSelect(ctx, title, options, {
 		escLabel: "back",
 		initial: preset?.label ?? customLabel,
 	});
 	if (picked === undefined) return undefined;
 	if (picked === customLabel) return { value: current };
-	if (picked !== EDIT_JSON) return { value: COMPAT_PRESETS.find((p) => p.label === picked)?.compat };
+	if (picked !== EDIT_JSON) {
+		const matched = presets.find((p) => p.label === picked);
+		return { value: matched?.compat ? { ...matched.compat } : undefined };
+	}
 
 	let text = JSON.stringify(current ?? {}, null, 2);
 	let error = "";

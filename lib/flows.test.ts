@@ -3,10 +3,15 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { CompatSchemasByApi } from "@earendil-works/pi-ai/providers/compat-schema";
+import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import extension from "../index.ts";
 import { suggestProviderId } from "../flows/add.ts";
-import { readModelsFile } from "./models-json.ts";
+import { compatPresetsForApi } from "../flows/fields.ts";
+import { credentialNote, overridingCredential, refreshRegistry } from "../flows/shared.ts";
+import { modelsFileHasJsonc, readModelsFile, validateModelsText } from "./models-json.ts";
 import { KEY, type Step, tuiHarness } from "./testing/tui-harness.ts";
+import { API_OPTIONS } from "./types.ts";
 
 /**
  * End-to-end flows in TUI mode: real components, scripted keys, a fake model
@@ -63,7 +68,10 @@ interface RegistryExtras {
 	/** Built-in models pi has without models.json. */
 	builtin?: Array<{ provider: string; id: string }>;
 	/** getProviderAuthStatus() answers per provider. */
-	authSources?: Record<string, "stored" | "runtime" | "environment">;
+	authSources?: Record<
+		string,
+		"stored" | "runtime" | "environment" | { configured: boolean; source?: "stored" | "runtime" | "environment" }
+	>;
 }
 
 /**
@@ -95,8 +103,9 @@ function fakeRegistry(
 		calls,
 		registry: {
 			getProviderAuthStatus: (provider: string) => {
-				const source = extras.authSources?.[provider];
-				return source ? { configured: true, source } : { configured: false };
+				const entry = extras.authSources?.[provider];
+				if (!entry) return { configured: false };
+				return typeof entry === "string" ? { configured: true, source: entry } : entry;
 			},
 			refresh: async () => ({ aborted: false, errors: new Map() }),
 			getAll: models,
@@ -562,6 +571,234 @@ describe("/provider <id> detail page (TUI)", () => {
 			models: [{ id: "model-a", contextWindow: 42 }],
 			apiKey: "sk-new-key-999999",
 		});
+	});
+
+	it("exposes protocol-tailored Compat presets on anthropic, google, responses and completions providers", async () => {
+		writeModels({
+			claude: {
+				baseUrl: "https://claude.relay.test",
+				api: "anthropic-messages",
+				apiKey: "sk-test",
+				models: [{ id: "claude-sonnet-4-6" }],
+			},
+			gemini: {
+				baseUrl: "https://gemini.relay.test",
+				api: "google-generative-ai",
+				apiKey: "sk-test",
+				models: [{ id: "my-gemini-alias" }],
+			},
+			resp: {
+				baseUrl: "https://resp.relay.test/v1",
+				api: "openai-responses",
+				apiKey: "sk-test",
+				models: [{ id: "gpt-5" }],
+			},
+			comp: {
+				baseUrl: "https://comp.relay.test/v1",
+				api: "openai-completions",
+				apiKey: "sk-test",
+				models: [{ id: "deepseek-chat" }],
+			},
+		});
+		const { registry } = fakeRegistry(() => ({}));
+
+		// Anthropic: Compat row is shown, offers Anthropic presets, saves supportsMessageThreads.
+		await runCommand(
+			"claude",
+			[
+				(s) => {
+					assert.ok(s.text().includes("Compat"), s.text());
+					s.press(KEY.down, KEY.down, KEY.down, KEY.enter); // Base URL → Protocol → API key → Compat
+				},
+				(s) => {
+					const text = s.text();
+					assert.ok(text.includes("Anthropic Messages compatibility flags"), text);
+					assert.ok(text.includes("Clear compat"), text);
+					assert.ok(text.includes("Enable message threads"), text);
+					assert.ok(text.includes("Edit as JSON…"), text);
+					s.press(KEY.down, KEY.enter); // Clear → Enable message threads
+				},
+				(s) => {
+					assert.ok(s.text().includes("supportsMessageThreads=true"), s.text());
+					s.press(KEY.esc);
+				},
+			],
+			registry,
+		);
+		assert.deepEqual(savedProviders().claude!.compat, { supportsMessageThreads: true });
+
+		// Google: Compat row is shown, offers supportsStrictMode preset.
+		await runCommand(
+			"gemini",
+			[
+				(s) => s.press(KEY.down, KEY.down, KEY.down, KEY.enter),
+				(s) => {
+					const text = s.text();
+					assert.ok(text.includes("Google Generative AI compatibility flags"), text);
+					assert.ok(text.includes("Enable strict tool schemas"), text);
+					s.press(KEY.down, KEY.enter);
+				},
+				(s) => {
+					assert.ok(s.text().includes("supportsStrictMode=true"), s.text());
+					s.press(KEY.esc);
+				},
+			],
+			registry,
+		);
+		assert.deepEqual(savedProviders().gemini!.compat, { supportsStrictMode: true });
+
+		// OpenAI Responses: offers developer role & max_output_tokens, NOT reasoning_effort.
+		await runCommand(
+			"resp",
+			[
+				(s) => s.press(KEY.down, KEY.down, KEY.down, KEY.enter),
+				(s) => {
+					const text = s.text();
+					assert.ok(text.includes("OpenAI Responses compatibility flags"), text);
+					assert.ok(text.includes("Relay rejects the developer role"), text);
+					assert.ok(text.includes("Omit max_output_tokens"), text);
+					assert.ok(!text.includes("reasoning_effort"), text);
+					s.press(KEY.down, KEY.down, KEY.enter); // Clear → developer → max_output_tokens
+				},
+				(s) => {
+					assert.ok(s.text().includes("supportsMaxOutputTokens=false"), s.text());
+					s.press(KEY.esc);
+				},
+			],
+			registry,
+		);
+		assert.deepEqual(savedProviders().resp!.compat, { supportsMaxOutputTokens: false });
+
+		// OpenAI Completions: offers modern completions presets (not developer role) and Clear compat.
+		await runCommand(
+			"comp",
+			[
+				(s) => s.press(KEY.down, KEY.down, KEY.down, KEY.enter),
+				(s) => {
+					const text = s.text();
+					assert.ok(text.includes("OpenAI Chat Completions compatibility flags"), text);
+					assert.ok(!text.includes("developer role"), text);
+					assert.ok(text.includes("No reasoning_effort"), text);
+					assert.ok(text.includes("Empty-string assistant content"), text);
+					s.press(KEY.down, KEY.enter); // Clear → No reasoning_effort
+				},
+				(s) => {
+					assert.ok(s.text().includes("supportsReasoningEffort=false"), s.text());
+					s.press(KEY.enter); // reopen Compat
+				},
+				(s) => {
+					s.press(KEY.up, KEY.enter); // No reasoning_effort → Clear compat
+				},
+				(s) => {
+					assert.ok(s.text().includes("Compat flags cleared"), s.text());
+					s.press(KEY.esc);
+				},
+			],
+			registry,
+		);
+		assert.equal(savedProviders().comp!.compat, undefined);
+	});
+});
+
+describe("compatPresetsForApi", () => {
+	it("every preset uses only fields declared in pi-ai's schema for that API", () => {
+		for (const api of API_OPTIONS) {
+			const presets = compatPresetsForApi(api);
+			assert.equal(presets[0]?.compat, undefined, `${api} should start with Clear compat`);
+			const schema = CompatSchemasByApi[api] as { properties?: Record<string, unknown> };
+			const allowed = new Set(Object.keys(schema.properties ?? {}));
+			for (const preset of presets.slice(1)) {
+				assert.ok(preset.compat && Object.keys(preset.compat).length > 0, `${api}: ${preset.label}`);
+				for (const key of Object.keys(preset.compat)) {
+					assert.ok(allowed.has(key), `${api} preset "${preset.label}" uses unknown compat key "${key}"`);
+				}
+			}
+		}
+		// openai-completions no longer offers the now-default supportsDeveloperRole=false preset.
+		const completions = compatPresetsForApi("openai-completions");
+		assert.ok(
+			!completions.some((p) => p.compat && "supportsDeveloperRole" in p.compat),
+			"supportsDeveloperRole is already false by default for non-OpenAI openai-completions",
+		);
+		// Fallback when protocol is unknown still provides Clear compat.
+		assert.equal(compatPresetsForApi(undefined).length, 1);
+		assert.equal(compatPresetsForApi(undefined)[0]?.compat, undefined);
+	});
+});
+
+describe("refreshRegistry and BOM handling", () => {
+	it("surfaces registry.getError() even when providerId is omitted or result.errors is empty", async () => {
+		const ctx = (registry: Record<string, unknown>) =>
+			({ modelRegistry: registry }) as unknown as ExtensionCommandContext;
+
+		const schemaErr = await refreshRegistry(
+			ctx({
+				refresh: async () => ({ aborted: false, errors: new Map() }),
+				getError: () => "Invalid models.json schema:\n  - providers.bad.api: must be string",
+			}),
+		);
+		assert.match(schemaErr ?? "", /models\.json error: Invalid models\.json schema/);
+
+		const compositionErr = await refreshRegistry(
+			ctx({
+				refresh: async () => ({ aborted: false, errors: new Map() }),
+				getError: () => 'Provider "relay": "baseUrl" is required',
+			}),
+			"relay",
+		);
+		assert.equal(compositionErr, 'models.json error: Provider "relay": "baseUrl" is required');
+
+		const providerErr = await refreshRegistry(
+			ctx({
+				refresh: async () => ({ aborted: false, errors: new Map([["relay", new Error("bad catalog")]]) }),
+				getError: () => "unrelated error",
+			}),
+			"relay",
+		);
+		assert.equal(providerErr, "pi could not load relay: bad catalog");
+
+		const clean = await refreshRegistry(
+			ctx({
+				refresh: async () => ({ aborted: false, errors: new Map() }),
+				getError: () => undefined,
+			}),
+		);
+		assert.equal(clean, undefined);
+	});
+
+	it("strips an optional leading UTF-8 BOM when reading and validating models.json", () => {
+		const path = join(dir, "models.json");
+		const bomJson = '\uFEFF{\n  "providers": {\n    "bom": { "baseUrl": "https://bom.test/v1" }\n  }\n}\n';
+		writeFileSync(path, bomJson, "utf8");
+		assert.equal(validateModelsText(bomJson), null);
+		assert.equal(modelsFileHasJsonc(path), false);
+		assert.equal(readModelsFile(path).providers?.bom?.baseUrl, "https://bom.test/v1");
+	});
+});
+
+describe("unresolved stored !command credentials", () => {
+	it("reports that a failing stored credential shadows models.json instead of claiming it will be sent", () => {
+		const ctx = {
+			modelRegistry: {
+				getProviderAuthStatus: () => ({ configured: false, source: "stored" as const }),
+			},
+		} as unknown as ExtensionCommandContext;
+
+		const override = overridingCredential(ctx, "anthropic");
+		assert.equal(override?.unresolved, true);
+		assert.match(override?.label ?? "", /failed to resolve/);
+
+		const withKey = credentialNote(ctx, "anthropic", "sk-relay", "https://relay.test");
+		assert.equal(withKey?.tone, "error");
+		assert.match(withKey?.text ?? "", /failed to resolve/);
+		assert.match(withKey?.text ?? "", /shadows the API key set here/);
+		assert.ok(!withKey?.text.includes("pi sends"), withKey?.text);
+
+		const withoutKey = credentialNote(ctx, "anthropic", undefined, "https://relay.test");
+		assert.equal(withoutKey?.tone, "error");
+		assert.match(withoutKey?.text ?? "", /failed to resolve/);
+		assert.match(withoutKey?.text ?? "", /requests to relay\.test will fail/);
+		assert.ok(!withoutKey?.text.includes("receives"), withoutKey?.text);
 	});
 });
 

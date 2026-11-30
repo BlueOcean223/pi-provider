@@ -78,7 +78,8 @@ function withCompatHint(
 /**
  * Chat test through pi's own request path: the registry resolves auth and
  * headers, applies compat flags and builds the URL exactly as a real session
- * would. The system prompt makes reasoning models use the `developer` role and
+ * would. The system prompt exercises instruction handling (including the
+ * `developer` role on OpenAI Responses and OpenAI-hosted Chat Completions) and
  * reasoning is requested on OpenAI-style APIs, so a relay that rejects either
  * fails here instead of mid-session.
  */

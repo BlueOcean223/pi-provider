@@ -1,9 +1,10 @@
+import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { formatLatency } from "../lib/checks-panel.ts";
 import { loopEditor } from "../lib/loop-ui.ts";
 import { readModelsFile, removeProvider, writeModelsFile } from "../lib/models-json.ts";
 import { type MenuEntry, type MenuNote, rowMenu } from "../lib/row-menu.ts";
 import { formatAge, forgetTest, lastTest } from "../lib/test-history.ts";
-import { API_LABELS, type ProviderConfig } from "../lib/types.ts";
+import { API_LABELS, type ProviderApi, type ProviderConfig } from "../lib/types.ts";
 import { promptApiKey, promptBaseUrl, promptCompat, promptProtocol } from "./fields.ts";
 import { addModelIdsManually, manageModels, syncMetadata } from "./models.ts";
 import {
@@ -15,6 +16,7 @@ import {
 	errorText,
 	formatCompat,
 	inferProviderApi,
+	isProviderApi,
 	isProxyOverride,
 	jsoncNotes,
 	type Notice,
@@ -63,11 +65,31 @@ export async function confirmDelete(env: Env, providerId: string, cfg: ProviderC
 	return { text: proxy ? `Removed the ${providerId} override` : `Deleted ${providerId}`, tone: "success" };
 }
 
+/** Protocol for compat presets: configured api, or the single protocol a proxied built-in uses. */
+function effectiveProviderApi(
+	ctx: ExtensionCommandContext,
+	providerId: string,
+	cfg: ProviderConfig,
+): ProviderApi | undefined {
+	const fromConfig = inferProviderApi(cfg);
+	if (fromConfig) return fromConfig;
+	if (!isProxyOverride(cfg)) return undefined;
+	const registry = ctx.modelRegistry as Partial<ExtensionCommandContext["modelRegistry"]>;
+	const apis = new Set(
+		(registry.getAll?.() ?? [])
+			.filter((model) => model.provider === providerId)
+			.map((model) => model.api)
+			.filter((api): api is ProviderApi => isProviderApi(api)),
+	);
+	if (apis.size !== 1) return undefined;
+	const first = apis.values().next();
+	return first.done ? undefined : first.value;
+}
+
 function detailEntries(cfg: ProviderConfig): MenuEntry[] {
 	const api = inferProviderApi(cfg);
 	const proxy = isProxyOverride(cfg);
 	const models = uniqueModelIds(cfg.models).length;
-	const openaiStyle = api === "openai-completions" || api === "openai-responses";
 
 	const entries: MenuEntry[] = [{ id: "baseUrl", label: "Base URL", value: cfg.baseUrl ?? "(not set)" }];
 	if (!proxy) {
@@ -78,7 +100,7 @@ function detailEntries(cfg: ProviderConfig): MenuEntry[] {
 		});
 	}
 	entries.push({ id: "key", label: "API key", value: describeKey(cfg.apiKey) });
-	if (openaiStyle) entries.push({ id: "compat", label: "Compat", value: formatCompat(cfg.compat) ?? "none" });
+	entries.push({ id: "compat", label: "Compat", value: formatCompat(cfg.compat) ?? "none" });
 
 	if (!proxy) {
 		entries.push({ separator: true });
@@ -180,7 +202,7 @@ export async function providerScreen(env: Env, providerId: string, initial?: Not
 				break;
 			}
 			case "compat": {
-				const compat = await promptCompat(ctx, current.compat);
+				const compat = await promptCompat(ctx, current.compat, effectiveProviderApi(ctx, providerId, current));
 				if (compat && JSON.stringify(compat.value ?? {}) !== JSON.stringify(current.compat ?? {})) {
 					notice = await update(
 						(c) => {

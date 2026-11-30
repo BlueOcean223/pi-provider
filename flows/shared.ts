@@ -229,16 +229,28 @@ export async function resolveProviderAuth(
  * A credential that outranks the apiKey in models.json. pi resolves keys in
  * this order: --api-key, auth.json (/login), models.json apiKey, environment
  * variables — so with either of the first two, the models.json key is never sent.
+ * A stored credential whose `!command` failed to resolve (`configured === false`)
+ * still shadows models.json and causes requests to fail.
  */
 export function overridingCredential(
 	ctx: ExtensionCommandContext,
 	providerId: string,
-): { label: string; remedy: string } | undefined {
+): { label: string; remedy: string; unresolved?: boolean } | undefined {
 	const registry = ctx.modelRegistry as RegistryLike;
 	try {
-		const source = registry.getProviderAuthStatus?.(providerId)?.source;
-		if (source === "stored") return { label: "your /login credential (auth.json)", remedy: "remove it with /logout" };
-		if (source === "runtime") return { label: "the --api-key from the command line", remedy: "restart pi without --api-key" };
+		const status = registry.getProviderAuthStatus?.(providerId);
+		if (status?.source === "stored") {
+			return status.configured === false
+				? {
+						label: "your /login credential in auth.json (failed to resolve)",
+						remedy: "fix it or remove it with /logout",
+						unresolved: true,
+					}
+				: { label: "your /login credential (auth.json)", remedy: "remove it with /logout" };
+		}
+		if (status?.source === "runtime") {
+			return { label: "the --api-key from the command line", remedy: "restart pi without --api-key" };
+		}
 	} catch {
 		// Unknown provider or an older pi: nothing outranks models.json then.
 	}
@@ -247,7 +259,8 @@ export function overridingCredential(
 
 /**
  * Warn when the credential sent to `baseUrl` isn't the models.json key: a key
- * set there is ignored, and without one the /login credential goes to the relay.
+ * set there is ignored, and without one the /login credential goes to the relay
+ * (or fails outright if a stored `!command` credential could not resolve).
  */
 export function credentialNote(
 	ctx: ExtensionCommandContext,
@@ -259,6 +272,17 @@ export function credentialNote(
 	const credential = overridingCredential(ctx, providerId);
 	if (!credential) return undefined;
 	const host = shortUrl(baseUrl);
+	if (credential.unresolved) {
+		return apiKey
+			? {
+					text: `⚠ Your /login credential in auth.json failed to resolve (e.g. a failing !command) and still shadows the API key set here — ${credential.remedy} to use this key`,
+					tone: "error",
+				}
+			: {
+					text: `⚠ Your /login credential in auth.json failed to resolve (e.g. a failing !command), so requests to ${host} will fail — ${credential.remedy}`,
+					tone: "error",
+				};
+	}
 	return apiKey
 		? {
 				text: `⚠ pi sends ${credential.label} to ${host}, not the API key set here — ${credential.remedy} to use this key`,
@@ -294,17 +318,21 @@ export function builtinProviderIds(ctx: ExtensionCommandContext, data: ModelsFil
 
 /**
  * Reload models.json into pi's registry (no network) so /model, find() and
- * setModel() see the change. Returns a warning when this provider failed to load.
+ * setModel() see the change. Returns a warning when this provider failed to
+ * load or models.json failed validation/composition.
  */
 export async function refreshRegistry(ctx: ExtensionCommandContext, providerId?: string): Promise<string | undefined> {
 	const registry = ctx.modelRegistry as RegistryLike;
 	if (typeof registry.refresh !== "function") return undefined;
 	try {
 		// Since pi 0.84, refresh() reports per-provider failures in its result
-		// instead of throwing. Only this provider's failure is relevant here.
+		// instead of throwing, and schema/composition failures surface via getError().
 		const result = await registry.refresh({ allowNetwork: false });
 		const error = providerId ? result?.errors?.get(providerId) : undefined;
-		return error ? `pi could not load ${providerId}: ${error.message}` : undefined;
+		if (error) return `pi could not load ${providerId}: ${error.message}`;
+		const registryError = registry.getError?.()?.trim();
+		if (registryError) return `models.json error: ${registryError}`;
+		return undefined;
 	} catch (err) {
 		return `Could not reload the model registry: ${errorText(err)}`;
 	}
