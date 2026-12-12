@@ -79,12 +79,11 @@ export function removeModelEntries(
 	};
 }
 
-/** Fields refreshModelEntries may update; id/name/api and unknown keys are preserved. */
+/** Context windows belong to the endpoint, not the catalog. */
 const REFRESHABLE_FIELDS = [
 	"reasoning",
 	"thinkingLevelMap",
 	"input",
-	"contextWindow",
 	"maxTokens",
 	"cost",
 	"compat",
@@ -164,7 +163,10 @@ export function refreshModelEntries(
 		const next: ModelEntry = { ...model };
 		for (const field of REFRESHABLE_FIELDS) {
 			const from = model[field];
-			const to = field === "cost" ? mergeCost(model.cost, enriched.cost) : enriched[field];
+			let to = field === "cost" ? mergeCost(model.cost, enriched.cost) : enriched[field];
+			if (field === "maxTokens" && typeof to === "number" && model.contextWindow) {
+				to = Math.min(to, model.contextWindow);
+			}
 			if (JSON.stringify(from ?? null) === JSON.stringify(to ?? null)) continue;
 			changes.push({ id: model.id, field, from, to });
 			if (to === undefined) delete next[field];

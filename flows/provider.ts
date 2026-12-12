@@ -6,7 +6,7 @@ import { type MenuEntry, type MenuNote, rowMenu } from "../lib/row-menu.ts";
 import { formatAge, forgetTest, lastTest } from "../lib/test-history.ts";
 import { API_LABELS, type ProviderApi, type ProviderConfig } from "../lib/types.ts";
 import { promptApiKey, promptBaseUrl, promptCompat, promptProtocol } from "./fields.ts";
-import { addModelIdsManually, manageModels, syncMetadata } from "./models.ts";
+import { addModelIdsManually, editContextWindow, manageModels, syncMetadata } from "./models.ts";
 import {
 	canAddModels,
 	credentialNote,
@@ -106,7 +106,10 @@ function detailEntries(cfg: ProviderConfig): MenuEntry[] {
 		entries.push({ separator: true });
 		entries.push({ id: "models", label: "Models", value: `${models} configured` });
 		if (canAddModels(cfg)) entries.push({ id: "manual", label: "Add model ids manually", kind: "action" });
-		if (models > 0) entries.push({ id: "sync", label: "Sync metadata from pi's catalog", kind: "action" });
+		if (models > 0) {
+			entries.push({ id: "context", label: "Edit context window", kind: "action" });
+			entries.push({ id: "sync", label: "Sync metadata from pi's catalog", kind: "action" });
+		}
 	}
 
 	entries.push({ separator: true });
@@ -219,6 +222,9 @@ export async function providerScreen(env: Env, providerId: string, initial?: Not
 				break;
 			case "manual":
 				notice = await addModelIdsManually(env, providerId);
+				break;
+			case "context":
+				notice = await editContextWindow(env, providerId, current.models ?? []);
 				break;
 			case "sync":
 				notice = await syncMetadata(env, providerId);

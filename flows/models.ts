@@ -1,6 +1,6 @@
 import { type CheckboxItem, checkboxSelect } from "../lib/checkbox-select.ts";
 import { listOpenAIModels } from "../lib/detect-api.ts";
-import { loopEditor, withSpinner } from "../lib/loop-ui.ts";
+import { loopEditor, loopInput, withSpinner } from "../lib/loop-ui.ts";
 import {
 	findNewRelayModels,
 	formatRefreshChange,
@@ -28,6 +28,7 @@ import {
 	resolveProviderAuth,
 	shortUrl,
 	uniqueModelIds,
+	updateProvider,
 } from "./shared.ts";
 
 /** Split an editor answer into unique model ids (newline- or comma-separated). */
@@ -248,6 +249,45 @@ export async function addModelIdsManually(env: Env, providerId: string): Promise
 			inferProviderApi(cfg),
 		);
 		return changesNotice(providerId, await writeModelChanges(env, providerId, entries, []));
+	}
+}
+
+function parseContextWindow(raw: string): number | undefined {
+	const match = /^(\d+)([km]?)$/i.exec(raw.trim());
+	if (!match) return undefined;
+	const unit = match[2]?.toLowerCase();
+	const tokens = Number(match[1]) * (unit === "m" ? 1_000_000 : unit === "k" ? 1_000 : 1);
+	return Number.isSafeInteger(tokens) && tokens > 0 ? tokens : undefined;
+}
+
+/** Edit one configured model without fetching the relay or re-enriching its metadata. */
+export async function editContextWindow(env: Env, providerId: string, models: ModelEntry[]): Promise<Notice | undefined> {
+	let cursor: string | undefined;
+	while (true) {
+		const choice = await rowMenu(env.ctx, {
+			title: `Edit context window: ${providerId}`,
+			entries: models.map(({ id, contextWindow }) => ({
+				id, label: id, value: contextWindow === undefined ? "(default)" : `${contextWindow} tokens`,
+			})),
+			initialId: cursor,
+			enterLabel: "edit",
+		});
+		if (!choice) return undefined;
+		cursor = choice.id;
+		const model = models.find((m) => m.id === choice.id)!;
+		const raw = await loopInput(env.ctx, `Context window: ${model.id}`, {
+			initial: model.contextWindow?.toString(),
+			hint: ["Tokens, e.g. 1000000, 272K or 1M (1K = 1000)."],
+			validate: (value) => parseContextWindow(value) === undefined ? "Enter a positive whole number of tokens" : undefined,
+		});
+		if (raw === undefined) continue;
+		const contextWindow = parseContextWindow(raw);
+		if (contextWindow === model.contextWindow) return undefined;
+		return updateProvider(env, providerId, (cfg) => {
+			const current = cfg.models?.find((m) => m.id === model.id);
+			if (!current || current.contextWindow !== model.contextWindow) return undefined;
+			return { ...cfg, models: cfg.models?.map((m) => m === current ? { ...m, contextWindow } : m) };
+		}, `${model.id}: context window set to ${contextWindow} tokens`);
 	}
 }
 

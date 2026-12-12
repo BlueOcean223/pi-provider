@@ -78,7 +78,10 @@ describe("/provider models", () => {
 					// model-c is already effective (for example inherited from a built-in
 					// provider), so discovery must not write a custom replacement for it.
 					refresh: async () => {},
-					getAll: () => [{ provider: "relay", id: "model-c" }],
+					getAll: () => [
+						{ provider: "relay", id: "model-c" },
+						{ provider: "upstream", id: "model-b", contextWindow: 128000, maxTokens: 8192 },
+					],
 					getApiKeyAndHeaders: async () => ({
 						ok: true,
 						apiKey: "resolved-key",
@@ -115,6 +118,7 @@ describe("/provider models", () => {
 			});
 			assert.equal(saved.providers.relay.models[1].api, "openai-completions");
 			assert.equal(saved.providers.relay.models[1].contextWindow, 32768);
+			assert.equal(saved.providers.relay.models[1].maxTokens, 8192);
 			assert.deepEqual(notifications, ["Added 1 model(s) on relay"]);
 		} finally {
 			globalThis.fetch = previousFetch;

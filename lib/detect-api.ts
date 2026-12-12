@@ -81,8 +81,8 @@ function stringList(value: unknown): string[] | undefined {
 /**
  * Parse an OpenAI-style `{ data: [{ id }] }` model list.
  *
- * Local servers also report a context window there, which matters for models
- * the official catalog doesn't know: vLLM and SGLang send `max_model_len`,
+ * Servers can report an endpoint-specific context window even for models in
+ * the official catalog: vLLM and SGLang send `max_model_len`,
  * llama.cpp sends the per-slot `meta.n_ctx` and, in router mode,
  * `context_length` (the training context, so only an upper bound). Runtime
  * values come first. llama.cpp and OpenRouter also list

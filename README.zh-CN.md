@@ -55,6 +55,7 @@ Pi（[`@earendil-works/pi-coding-agent`](https://www.npmjs.com/package/@earendil
 
    Models        3 configured
    Add model ids manually
+   Edit context window
    Sync metadata from pi's catalog
 
    Test connection
@@ -71,7 +72,8 @@ Pi（[`@earendil-works/pi-coding-agent`](https://www.npmjs.com/package/@earendil
 - API 协议手动四选一，不做猜测：OpenAI Chat Completions、Anthropic Messages、OpenAI Responses、Google Generative AI
 - API key 只有一个输入框：粘贴 key 即明文保存，输入 `$NAME` 引用环境变量，留空则之后用 `/login`。明文 key 不会再显示出来（显示为 `sk-…abcd`）
 - 自动请求中转站 `GET /v1/models`，打开模型清单，每行带上下文长度 / 是否 thinking（输入即搜索，Space 切换，Ctrl+A 切换当前可见的全部行）
-- 自动对齐 **pi 官方模型目录**，为选中模型补全 `contextWindow`、`maxTokens`、`reasoning`、`thinkingLevelMap`、`cost` 等元数据；匹配不到则用服务端模型列表报告的元数据（vLLM、SGLang、llama.cpp、OpenRouter 的上下文和图片输入；Magpie 还有名称、输出上限和思考档位），再回退默认值（128k 上下文）
+- 新增模型时，`contextWindow` 优先使用服务端报告的值，其次取 **pi 官方模型目录**，都没有则回退到 128k。可在供应商页面逐个修改模型的上下文窗口。
+- 从 pi 官方目录补全 `maxTokens`、`reasoning`、`thinkingLevelMap`、`cost` 等元数据；匹配不到则先用服务端模型列表报告的元数据，再回退到默认值。
 - 转发 Anthropic 模型级 `compat` 标记（如 Claude Opus/Sonnet 4.6 的 `forceAdaptiveThinking`），让中转副本与官方端点以相同方式协商 thinking
 - **保存即测试**：保存后直接打开测试面板；在通过的模型上按回车即把当前会话切到该模型
 - **测试走 pi 自己的请求路径**（`modelRegistry.streamSimple`）：凭据（含 `/login` 与供应商 `headers`）、URL 拼接、compat 标记、请求结构都与真实会话一致——reasoning 模型的系统提示以 `developer` role 发送，并带 `reasoning_effort`
@@ -80,7 +82,7 @@ Pi（[`@earendil-works/pi-coding-agent`](https://www.npmjs.com/package/@earendil
 - **每个供应商一张模型清单**：已配置的模型默认勾选，中转站有但尚未添加的标 `new`，已配置但中转站不再列出的会标出来；勾选变化生成 `+`/`-` 差异，确认后一次写入
 - 本地服务预设：Ollama、LM Studio、vLLM
 - 支持只改内置供应商的 `baseUrl`，让它走中转站，不动它的模型列表
-- 可将已配置模型与 pi 官方目录重新对齐——同步上游修复（如新增 `compat` 标记），不影响 id、自定义名称和手动修改的字段
+- 可将已配置模型与 pi 官方目录重新对齐——同步上游修复（如新增 `compat` 标记），不影响 id、自定义名称和同步范围外的字段
 - 写入 `models.json` 采用原子写入（临时文件 + rename），并尽量收紧权限到 `0600`；每次写入前重新读取文件，保留期间其他地方做的修改
 - 无生产依赖：`@earendil-works/pi-coding-agent`、`@earendil-works/pi-tui` 由 pi 运行时提供，装好 pi 即可用
 
@@ -127,7 +129,7 @@ pi -e npm:@blueocean223/pi-provider
 - **Base URL**、**Protocol**
 - **API key**——回车替换（留空保留已存的 key）；`x` 删除 key（明文 key 会先确认）
 - **Compat**——按协议提供对应预设，或以 JSON 编辑
-- **Models**——合并后的模型清单（见下文）；**Add model ids manually** 手动添加；**Sync metadata from pi's catalog** 同步元数据
+- **Models**——合并后的模型清单（见下文）；**Add model ids manually** 手动添加；**Edit context window** 编辑上下文窗口；**Sync metadata from pi's catalog** 同步元数据
 - **Test connection**、**View JSON**、**Delete provider**
 
 ### `/provider add`
@@ -138,7 +140,9 @@ pi -e npm:@blueocean223/pi-provider
 4. **Models**——自动拉取模型目录（OpenAI 风格 `{ data: [{ id }] }`，与聊天协议无关；按 `baseUrl` 是否已含 `/v1` 决定 `{baseUrl}/v1/models`、`{baseUrl}/models`、`{baseUrl}/api/v1/models` 的尝试顺序），至少选一个。中转站列不出模型时，会打开编辑器并写明原因，可以手动输入 model id
 5. **汇总页**——所有字段在一页上，provider id 按域名自动建议（`api.relay-one.com` → `relay-one`）。建议的 id 不会与 `models.json` 里已有的 id、pi 已有的供应商（`deepseek`、`openai` 等）或子命令名重复，重复时依次加 `-2`、`-3`。手动填了内置供应商的 id 会显示警告：pi 会把这条配置并入它自己的供应商，该供应商的内置模型也会改发到这个 base URL。在某行上回车即编辑，**Models** 回到模型清单。**Save and test** 写入并打开测试面板
 
-每个选中的 model id 都会匹配 **pi 官方模型目录**（直接取自 pi 运行中的模型注册表，因此各种安装方式都能用，且包含 pi 的远程目录刷新结果）：匹配到则复制官方的 `contextWindow` / `maxTokens` / `reasoning` / `thinkingLevelMap` / `cost` 等字段（`id` 仍然用中转站自己的），匹配不到则用默认值（128k 上下文、非 reasoning、零成本），但服务端模型列表报告的值优先：上下文取 vLLM/SGLang 的 `max_model_len` 或 llama.cpp 的 `meta.n_ctx`（router 模式下是 `context_length`，即训练上下文，只是上限）、`context_length`（OpenRouter、Magpie）或 `context_window`（Groq），图片输入取 `architecture.input_modalities`（llama.cpp、OpenRouter）或 `modalities.input`（Magpie）。Magpie 的 `display_name` 用作名称，`max_output_tokens` 写入 `maxTokens`，`reasoning: true` 和 `reasoning_levels` 写入 `reasoning` 和 `thinkingLevelMap`，pi 只提供模型列出的思考档位。映射按供应商的协议生成：列出 `none` 时，关闭思考会发送 `none`；Anthropic Messages 协议还会设置 `compat.forceAdaptiveThinking`，让档位以 `output_config.effort` 发送（思考预算区分不了 high 和 max）；Google 协议映射 minimal 到 xhigh，这是它的 API 支持的全部档位。对于 Anthropic 协议的模型，描述模型自身请求特性的 `compat` 标记（如 `forceAdaptiveThinking`、`supportsStrictTools`）也会一并复制；网关/会话路由类标记则有意不复制。
+新增模型保留中转站的 id。`contextWindow` 优先使用服务端模型列表报告的值，即使它比 **pi 官方模型目录** 的值小。依次读取 `max_model_len`（vLLM/SGLang）、`meta.n_ctx`（llama.cpp）、`context_length`（OpenRouter、Magpie、llama.cpp router）、`context_window`（Groq）。llama.cpp router 模式返回的是训练上下文，只代表上限。服务端和目录都没有提供时，默认用 128k。
+
+其他元数据（`maxTokens`、`reasoning`、`thinkingLevelMap`、`cost` 等）仍优先使用 pi 运行中的模型目录。未匹配时先用服务端报告的值，再回退到默认值（非 reasoning、零成本）。图片输入取 `architecture.input_modalities`（llama.cpp、OpenRouter）或 `modalities.input`（Magpie）。Magpie 的 `display_name` 用作名称，`max_output_tokens` 写入 `maxTokens`，`reasoning: true` 和 `reasoning_levels` 写入 `reasoning` 和 `thinkingLevelMap`，pi 只提供模型列出的思考档位。映射按供应商的协议生成：列出 `none` 时，关闭思考会发送 `none`；Anthropic Messages 协议还会设置 `compat.forceAdaptiveThinking`，让档位以 `output_config.effort` 发送（思考预算区分不了 high 和 max）；Google 协议映射 minimal 到 xhigh，这是它的 API 支持的全部档位。对于 Anthropic 协议的模型，描述模型自身请求特性的 `compat` 标记（如 `forceAdaptiveThinking`、`supportsStrictTools`）也会一并复制；网关/会话路由类标记则有意不复制。
 
 新增流程不再预先询问 compat：pi 文档要求 compat 标记描述已验证的差异，所以改为在中转站确实拒绝某个字段时，由测试面板给出对应的标记。
 
@@ -152,7 +156,9 @@ pi -e npm:@blueocean223/pi-provider
 
 新增的模型从 pi 官方目录补全元数据；已有条目和手动修改过的元数据原样保留，不取消勾选的模型不会被删除。内置供应商本身已有的模型不会显示为 new。请求目录时使用该供应商已保存的 key 和请求头。仅覆盖 `baseUrl` 的代理在没有 API 协议时不能添加模型，但已经配置的自定义模型仍然可以移除。
 
-供应商页面上的 **Sync metadata from pi's catalog** 会将所有已配置模型重新与官方目录匹配，写入前展示字段级 diff（`model: field 旧值 → 新值`）。只更新目录管理的字段（`reasoning`、`thinkingLevelMap`、`input`、`contextWindow`、`maxTokens`、`cost`、`compat`）；id、自定义 `name`、`api` 和未知字段都会保留，匹配不到官方目录的模型原样保留。
+在供应商页面选择 **Edit context window**，再选一个已配置的模型，输入正整数 token 数，例如 `1000000`、`272K` 或 `1M`（按十进制换算）。回车只保存 `contextWindow`，Esc 取消。修改不会影响 `maxTokens` 或阶梯价格。
+
+供应商页面上的 **Sync metadata from pi's catalog** 在写入前展示字段级差异。同步跳过 `contextWindow`，保留服务端报告或手动设置的窗口。只更新 `reasoning`、`thinkingLevelMap`、`input`、`maxTokens`、`cost` 和 `compat`，匹配不到官方目录的模型原样保留。导入和同步时，`maxTokens` 不会超过已配置的上下文窗口。
 
 ### `/provider test`
 

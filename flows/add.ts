@@ -247,7 +247,7 @@ async function reviewStep(env: Env, draft: Draft): Promise<StepOutcome> {
 				{
 					id: "models",
 					label: "Models",
-					value: `${draft.selected.length} selected · ${matched} matched pi's catalog${unmatched ? ` · ${unmatched} use defaults (128k)` : ""}`,
+					value: `${draft.selected.length} selected · ${matched} matched pi's catalog${unmatched ? ` · ${unmatched} without a catalog match` : ""}`,
 				},
 				{ separator: true },
 				{ id: "save", label: existing ? "Replace and test" : "Save and test", kind: existing || builtin ? "danger" : "action" },
