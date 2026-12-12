@@ -156,9 +156,9 @@ One checklist for the provider: configured models start checked; models the rela
 
 Additions are enriched from pi's official catalog; existing entries and hand-edited metadata are preserved exactly, and nothing is removed unless you uncheck it. Models a built-in provider already inherits never show up as new. The provider's saved key and headers are used for the catalog request. `baseUrl`-only proxy overrides can't add models without a protocol, but models already configured on them can still be removed.
 
-**Edit context window** (on the provider page): choose a configured model and enter a positive whole token count, e.g. `1000000`, `272K` or `1M` (decimal units). Enter saves just `contextWindow`; Esc cancels. This does not change `maxTokens` or pricing tiers. A later catalog sync can overwrite the window, so check the diff before applying it.
+**Edit context window** (on the provider page): choose a configured model and enter a positive whole token count, e.g. `1000000`, `272K` or `1M` (decimal units). Enter saves just `contextWindow`; Esc cancels. This does not change `maxTokens` or pricing tiers.
 
-**Sync metadata from pi's catalog** (on the provider page) re-enriches every configured model and shows a field-level diff (`model: field old → new`) before writing. Only catalog-managed fields are updated (`reasoning`, `thinkingLevelMap`, `input`, `contextWindow`, `maxTokens`, `cost`, `compat`); ids, custom `name`s, `api` overrides and unknown keys are preserved, and models with no official match are kept as-is.
+**Sync metadata from pi's catalog** shows a field-level diff before writing. It skips `contextWindow`, preserving both server-reported and manually edited windows. Only `reasoning`, `thinkingLevelMap`, `input`, `maxTokens`, `cost` and `compat` are synced. Models with no official match are kept as-is. Import and sync cap `maxTokens` at the configured window.
 
 ### `/provider test`
 

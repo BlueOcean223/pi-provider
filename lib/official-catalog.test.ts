@@ -165,6 +165,28 @@ describe("enrichModelEntry server-reported metadata", () => {
 		assert.equal(enrichModelEntry([model], model.id).entry.contextWindow, 272_000);
 	});
 
+	it("keeps the imported window out of catalog sync while applying other fixes", () => {
+		const catalog = [{ ...opus46, contextWindow: 272_000, compat: undefined }];
+		const imported = enrichModelEntry(catalog, opus46.id, "anthropic-messages", undefined, { contextWindow: 1_000_000 });
+		const updated = [{ ...opus46, contextWindow: 272_000 }];
+		const sync = (id: string) => enrichModelEntry(updated, id, "anthropic-messages").entry;
+		const result = refreshModelEntries([imported.entry], sync);
+		assert.equal(result.models[0]!.contextWindow, 1_000_000);
+		assert.equal(result.models[0]!.compat?.forceAdaptiveThinking, true);
+		assert.deepEqual(result.changes.map((c) => c.field), ["compat"]);
+	});
+
+	it("caps output at a smaller endpoint window on import and subsequent sync", () => {
+		const imported = enrichModelEntry([opus46], opus46.id, "anthropic-messages", undefined, { contextWindow: 32_000 });
+		assert.equal(imported.entry.maxTokens, 32_000);
+		const sync = (id: string) => enrichModelEntry([opus46], id, "anthropic-messages").entry;
+		assert.deepEqual(refreshModelEntries([imported.entry], sync).changes, []);
+		const edited = { ...imported.entry, contextWindow: 16_000 };
+		const result = refreshModelEntries([edited], sync);
+		assert.equal(result.models[0]!.maxTokens, 16_000);
+		assert.equal(result.models[0]!.contextWindow, 16_000);
+	});
+
 	it("prefers a smaller server context but keeps other metadata from a catalog match", () => {
 		const r = enrichModelEntry([opus46], "claude-opus-4-6", "anthropic-messages", undefined, {
 			contextWindow: 200_000,

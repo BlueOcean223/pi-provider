@@ -277,7 +277,7 @@ export async function editContextWindow(env: Env, providerId: string, models: Mo
 		const model = models.find((m) => m.id === choice.id)!;
 		const raw = await loopInput(env.ctx, `Context window: ${model.id}`, {
 			initial: model.contextWindow?.toString(),
-			hint: ["Tokens, e.g. 1000000, 272K or 1M (1K = 1000).", "Syncing from pi's catalog can overwrite this value."],
+			hint: ["Tokens, e.g. 1000000, 272K or 1M (1K = 1000)."],
 			validate: (value) => parseContextWindow(value) === undefined ? "Enter a positive whole number of tokens" : undefined,
 		});
 		if (raw === undefined) continue;

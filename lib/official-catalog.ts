@@ -341,24 +341,26 @@ export function enrichModelEntry(
 	reported?: ReportedMeta,
 ): EnrichResult {
 	const official = matchOfficialModel(catalog, relayId, preferredApi);
+	const contextWindow = reported?.contextWindow ?? official?.contextWindow ?? DEFAULT_META.contextWindow;
+	const outputLimit = official ? official.maxTokens : reported?.maxTokens;
+	const maxTokens = Math.min(outputLimit ?? DEFAULT_META.maxTokens, contextWindow);
 
 	if (!official) {
-		const contextWindow = reported?.contextWindow;
 		const thinking = reported?.reasoning ? reportedThinking(reported.reasoningLevels, preferredApi) : {};
 		return {
 			entry: {
 				id: relayId,
 				...(relayName && relayName !== relayId ? { name: relayName } : {}),
 				...DEFAULT_META,
-				...(contextWindow ? { contextWindow } : {}),
-				...(reported?.maxTokens ? { maxTokens: reported.maxTokens } : {}),
+				contextWindow,
+				maxTokens,
 				...(reported?.reasoning ? { reasoning: true } : {}),
 				...(thinking.thinkingLevelMap ? { thinkingLevelMap: thinking.thinkingLevelMap } : {}),
 				...(thinking.compat ? { compat: thinking.compat } : {}),
 				...(reported?.input ? { input: reported.input } : {}),
 			},
 			status: "default",
-			detail: contextWindow
+			detail: reported?.contextWindow
 				? `no official match · ${formatCtx(contextWindow)} from server`
 				: "no official match · defaults 128k",
 		};
@@ -374,8 +376,8 @@ export function enrichModelEntry(
 		name: official.name ?? relayName ?? relayId,
 		reasoning: official.reasoning ?? false,
 		input: official.input ?? ["text"],
-		contextWindow: reported?.contextWindow ?? official.contextWindow ?? DEFAULT_META.contextWindow,
-		maxTokens: official.maxTokens ?? DEFAULT_META.maxTokens,
+		contextWindow,
+		maxTokens,
 		cost: official.cost
 			? {
 					input: official.cost.input ?? 0,

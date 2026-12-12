@@ -156,9 +156,9 @@ pi -e npm:@blueocean223/pi-provider
 
 新增的模型从 pi 官方目录补全元数据；已有条目和手动修改过的元数据原样保留，不取消勾选的模型不会被删除。内置供应商本身已有的模型不会显示为 new。请求目录时使用该供应商已保存的 key 和请求头。仅覆盖 `baseUrl` 的代理在没有 API 协议时不能添加模型，但已经配置的自定义模型仍然可以移除。
 
-在供应商页面选择 **Edit context window**，再选一个已配置的模型，输入正整数 token 数，例如 `1000000`、`272K` 或 `1M`（按十进制换算）。回车只保存 `contextWindow`，Esc 取消。修改不会影响 `maxTokens` 或阶梯价格。之后同步官方目录可能覆盖这个值，请在确认前检查差异。
+在供应商页面选择 **Edit context window**，再选一个已配置的模型，输入正整数 token 数，例如 `1000000`、`272K` 或 `1M`（按十进制换算）。回车只保存 `contextWindow`，Esc 取消。修改不会影响 `maxTokens` 或阶梯价格。
 
-供应商页面上的 **Sync metadata from pi's catalog** 会将所有已配置模型重新与官方目录匹配，写入前展示字段级 diff（`model: field 旧值 → 新值`）。只更新目录管理的字段（`reasoning`、`thinkingLevelMap`、`input`、`contextWindow`、`maxTokens`、`cost`、`compat`）；id、自定义 `name`、`api` 和未知字段都会保留，匹配不到官方目录的模型原样保留。
+供应商页面上的 **Sync metadata from pi's catalog** 在写入前展示字段级差异。同步跳过 `contextWindow`，保留服务端报告或手动设置的窗口。只更新 `reasoning`、`thinkingLevelMap`、`input`、`maxTokens`、`cost` 和 `compat`，匹配不到官方目录的模型原样保留。导入和同步时，`maxTokens` 不会超过已配置的上下文窗口。
 
 ### `/provider test`
 

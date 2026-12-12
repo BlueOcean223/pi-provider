@@ -150,7 +150,8 @@ describe("refreshModelEntries", () => {
 		assert.equal(next.name, "My Renamed Opus");
 		assert.equal(next.api, "anthropic-messages");
 		assert.deepEqual(next.customFlag, { keep: true });
-		assert.equal(next.contextWindow, 1_000_000);
+		assert.equal(next.contextWindow, 128_000);
+		assert.ok(!result.changes.some((change) => change.field === "contextWindow"));
 	});
 
 	it("drops fields the enriched entry no longer carries", () => {
