@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.0] - 2026-12-12
+
+### Added
+
+- **Edit context window** on the provider page sets one configured model's `contextWindow`. It takes a whole token count or a decimal `K`/`M` suffix (`1000000`, `272K`, `1M`) and leaves `maxTokens` and pricing tiers as they are. If the model changed in `models.json` while the edit was open, nothing is written and the page asks you to reopen it ([#6](https://github.com/BlueOcean223/pi-provider/pull/6) by [@Banboosu](https://github.com/Banboosu))
+
+### Changed
+
+- New models now take the context window the server's model list reports even when pi's catalog knows the model, so a relay that serves a smaller or larger window than upstream is recorded as it is. The catalog's window and then 128k are the fallbacks. Other metadata still comes from the catalog first. The model checklist says when the context comes from the server and the rest from the catalog ([#5](https://github.com/BlueOcean223/pi-provider/issues/5), [#6](https://github.com/BlueOcean223/pi-provider/pull/6) by [@Banboosu](https://github.com/Banboosu))
+- **Sync metadata from pi's catalog** no longer changes `contextWindow`, so windows reported by the server or edited by hand survive a sync. The other synced fields are unchanged ([#6](https://github.com/BlueOcean223/pi-provider/pull/6))
+
+### Fixed
+
+- Import and sync cap `maxTokens` at the model's context window, so a 32k endpoint no longer gets a 128k reply limit from the catalog ([#6](https://github.com/BlueOcean223/pi-provider/pull/6))
+
 ## [0.4.0] - 2026-11-30
 
 ### Added
