@@ -396,7 +396,11 @@ export function enrichModels(
 
 /** Where a new model's metadata comes from, for its checklist row. */
 export function metadataSource(result: EnrichResult, reported: ReportedMeta): string {
-	if (result.matched) return `metadata from ${result.matched}`;
+	if (result.matched) {
+		return reported.contextWindow
+			? `context from the server · other metadata from ${result.matched}`
+			: `metadata from ${result.matched}`;
+	}
 	const levels = offeredLevels(result.entry.thinkingLevelMap);
 	const parts = [
 		reported.contextWindow ? `${formatCtx(reported.contextWindow)} context` : undefined,
@@ -426,13 +430,15 @@ export function modelMeta(entry: ModelEntry): string {
 export async function updateProvider(
 	env: Env,
 	providerId: string,
-	change: (cfg: ProviderConfig) => ProviderConfig,
+	change: (cfg: ProviderConfig) => ProviderConfig | undefined,
 	success: string,
 ): Promise<Notice> {
 	const fresh = readModelsFile();
 	const cfg = fresh.providers?.[providerId];
 	if (!cfg) return { text: `Provider "${providerId}" no longer exists`, tone: "error" };
-	writeModelsFile(upsertProvider(fresh, providerId, change(cfg)));
+	const next = change(cfg);
+	if (!next) return { text: `${providerId} changed while editing — reopen and try again`, tone: "warning" };
+	writeModelsFile(upsertProvider(fresh, providerId, next));
 	const warning = await refreshRegistry(env.ctx, providerId);
 	return warning ? { text: `${success} — ${warning}`, tone: "warning" } : { text: success, tone: "success" };
 }

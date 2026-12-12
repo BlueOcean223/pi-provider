@@ -153,7 +153,19 @@ describe("enrichModelEntry server-reported metadata", () => {
 		assert.equal(r.entry.thinkingLevelMap, undefined);
 	});
 
-	it("leaves a catalog match to the catalog", () => {
+	it("prefers a larger server context without moving the catalog's pricing threshold", () => {
+		const cost = {
+			input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0,
+			tiers: [{ inputTokensAbove: 272_000, input: 4, output: 15, cacheRead: 0.2, cacheWrite: 0 }],
+		};
+		const model = { id: "gpt-test", provider: "openai", contextWindow: 272_000, cost };
+		const r = enrichModelEntry([model], model.id, "openai-responses", undefined, { contextWindow: 1_000_000 });
+		assert.equal(r.entry.contextWindow, 1_000_000);
+		assert.deepEqual(r.entry.cost, cost);
+		assert.equal(enrichModelEntry([model], model.id).entry.contextWindow, 272_000);
+	});
+
+	it("prefers a smaller server context but keeps other metadata from a catalog match", () => {
 		const r = enrichModelEntry([opus46], "claude-opus-4-6", "anthropic-messages", undefined, {
 			contextWindow: 200_000,
 			input: ["text"],
@@ -162,7 +174,7 @@ describe("enrichModelEntry server-reported metadata", () => {
 			reasoningLevels: ["high"],
 		});
 		assert.equal(r.status, "matched");
-		assert.equal(r.entry.contextWindow, 1_000_000);
+		assert.equal(r.entry.contextWindow, 200_000);
 		assert.deepEqual(r.entry.input, ["text", "image"]);
 		assert.equal(r.entry.maxTokens, 128_000);
 		assert.deepEqual(r.entry.thinkingLevelMap, { max: "max" });

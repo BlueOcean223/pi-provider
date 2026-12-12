@@ -55,6 +55,7 @@ A [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) extension 
 
    Models        3 configured
    Add model ids manually
+   Edit context window
    Sync metadata from pi's catalog
 
    Test connection
@@ -71,7 +72,8 @@ A [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) extension 
 - API protocol is always picked manually, never guessed: OpenAI Chat Completions, Anthropic Messages, OpenAI Responses, Google Generative AI
 - API key in one field: paste a key to store it, type `$NAME` to reference an environment variable, or leave it empty and use `/login` later. Literal keys are never shown back (`sk-…abcd`)
 - Fetches the relay's `GET /v1/models` automatically and opens a checklist with each model's context / thinking metadata on its row (type to search, Space toggles, Ctrl+A toggles everything visible)
-- Auto-enriches selected models against the **official pi model catalog** — fills in `contextWindow`, `maxTokens`, `reasoning`, `thinkingLevelMap`, `cost`, etc.; when no match is found, uses what the server's model list reports (context window and image input from vLLM, SGLang, llama.cpp and OpenRouter; also name, reply limit and thinking levels from Magpie), then sane defaults (128k context)
+- Uses the server's reported `contextWindow` for new models, then the **official pi model catalog**, then 128k. Edit the window per model on the provider page.
+- Fills in `maxTokens`, `reasoning`, `thinkingLevelMap`, `cost`, etc. from pi's catalog. For unknown models, uses server-reported metadata before defaults.
 - Forwards model-level Anthropic `compat` flags (e.g. `forceAdaptiveThinking` for Claude Opus/Sonnet 4.6) so relay copies of those models negotiate thinking the same way as the official endpoint
 - **Save and test**: saving runs the test panel right away; press Enter on a passing model to switch the session to it
 - **Tests use pi's own request path** (`modelRegistry.streamSimple`): the same credentials (including `/login` and provider `headers`), URL building, compat flags and request shape as a real session — the system prompt goes out as the `developer` role for reasoning models, with `reasoning_effort`
@@ -80,7 +82,7 @@ A [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) extension 
 - **One model list per provider**: configured models start checked, models the relay lists but you haven't added are marked `new`, configured models the relay no longer lists are flagged; toggling builds a `+`/`-` diff that is confirmed and written in one go
 - Local server presets: Ollama, LM Studio, vLLM
 - Can route a built-in provider through a relay by overriding just its `baseUrl`, without touching its model list
-- Can re-sync configured models with pi's official catalog (picks up upstream fixes like new `compat` flags without touching ids, custom names, or hand-edited fields)
+- Can re-sync configured models with pi's official catalog (picks up upstream fixes like new `compat` flags without touching ids, custom names, or fields outside the sync list)
 - Writes `models.json` atomically (temp file + rename) with permissions tightened to `0600` where possible; each write re-reads the file first, so edits made meanwhile survive
 - No runtime dependencies of its own: `@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui` are provided by your pi install
 
@@ -127,7 +129,7 @@ A provider's page lists its settings; Enter on a row edits it and writes the cha
 - **Base URL**, **Protocol**
 - **API key** — Enter replaces it (empty keeps the stored key); `x` removes it (asks first for a stored literal key)
 - **Compat** — protocol-specific presets, or edit the flags as JSON
-- **Models** — the combined model list (see below); **Add model ids manually**; **Sync metadata from pi's catalog**
+- **Models** — the combined model list (see below); **Add model ids manually**; **Edit context window**; **Sync metadata from pi's catalog**
 - **Test connection**, **View JSON**, **Delete provider**
 
 ### `/provider add`
@@ -138,7 +140,9 @@ A provider's page lists its settings; Enter on a row edits it and writes the cha
 4. **Models** — the catalog is fetched automatically (OpenAI-style `{ data: [{ id }] }`, independent of the chat protocol; tries `{baseUrl}/v1/models`, `{baseUrl}/models`, `{baseUrl}/api/v1/models` in an order that depends on whether `baseUrl` already ends in `/v1`). Select at least one. If the relay can't list models, an editor opens with the reason so you can type ids instead
 5. **Review** — every field on one page with the id suggested from the host (`api.relay-one.com` → `relay-one`). The suggestion never reuses an id in `models.json`, a provider pi already has (`deepseek`, `openai`, …) or a sub-command name; it appends `-2`, `-3` instead. Typing a built-in id on purpose shows a warning: pi merges the entry into its own provider, and that provider's built-in models also go to this base URL. Enter on a row edits it; **Models** goes back to the checklist. **Save and test** writes the provider and opens the test panel
 
-Every selected model id is matched against the **official pi model catalog** (taken live from pi's model registry, so it works in every install mode and reflects pi's remote catalog refreshes): a match copies over the official `contextWindow` / `maxTokens` / `reasoning` / `thinkingLevelMap` / `cost` fields (the `id` itself always stays the relay's own), while a miss falls back to defaults (128k context, non-reasoning, zero cost), except that what the server's model list reports comes first: vLLM/SGLang `max_model_len` or llama.cpp's `meta.n_ctx` (router mode: `context_length`, the training context, so an upper bound), `context_length` (OpenRouter, Magpie) or `context_window` (Groq) for the context window, and `architecture.input_modalities` (llama.cpp, OpenRouter) or `modalities.input` (Magpie) for image input. From Magpie it also takes `display_name` as the name, `max_output_tokens` as `maxTokens`, and `reasoning: true` with its `reasoning_levels` as `reasoning` and a `thinkingLevelMap` that offers only the levels the model lists. The map is built for the provider's protocol: a listed `none` is what off sends; on Anthropic Messages `compat.forceAdaptiveThinking` is set too, so the level goes out as `output_config.effort` (a thinking budget can't tell high from max); on Google minimal through xhigh are mapped, which is all its API takes. For Anthropic-API models, model-level `compat` flags that describe the model's own request quirks (e.g. `forceAdaptiveThinking`, `supportsStrictTools`) are copied too; gateway/session-routing flags are deliberately left out.
+New models keep the relay's id. For `contextWindow`, the server's model list takes precedence over the **official pi model catalog**, even when the reported window is smaller. The supported fields, in order, are `max_model_len` (vLLM/SGLang), `meta.n_ctx` (llama.cpp), `context_length` (OpenRouter, Magpie, llama.cpp router) and `context_window` (Groq). In llama.cpp router mode the training context is only an upper bound. If neither source gives a window, the default is 128k.
+
+Other metadata (`maxTokens`, `reasoning`, `thinkingLevelMap`, `cost`, etc.) comes from pi's live catalog when matched. For unknown models, server values take precedence over defaults (non-reasoning, zero cost). Image input comes from `architecture.input_modalities` (llama.cpp, OpenRouter) or `modalities.input` (Magpie). From Magpie it also takes `display_name` as the name, `max_output_tokens` as `maxTokens`, and `reasoning: true` with its `reasoning_levels` as `reasoning` and a `thinkingLevelMap` that offers only the levels the model lists. The map is built for the provider's protocol: a listed `none` is what off sends; on Anthropic Messages `compat.forceAdaptiveThinking` is set too, so the level goes out as `output_config.effort` (a thinking budget can't tell high from max); on Google minimal through xhigh are mapped, which is all its API takes. For Anthropic-API models, model-level `compat` flags that describe the model's own request quirks (e.g. `forceAdaptiveThinking`, `supportsStrictTools`) are copied too; gateway/session-routing flags are deliberately left out.
 
 There is no compat question up front: pi's docs ask for compat flags to describe verified differences, so the test panel suggests the right flag when a relay actually rejects something.
 
@@ -151,6 +155,8 @@ Pick Ollama (`localhost:11434/v1`), LM Studio (`localhost:1234/v1`) or vLLM (`lo
 One checklist for the provider: configured models start checked; models the relay lists but the provider lacks start unchecked and are marked `new`; configured models the relay no longer lists are marked `not listed by relay`. Uncheck to remove, check to add, then confirm the `+`/`-` diff.
 
 Additions are enriched from pi's official catalog; existing entries and hand-edited metadata are preserved exactly, and nothing is removed unless you uncheck it. Models a built-in provider already inherits never show up as new. The provider's saved key and headers are used for the catalog request. `baseUrl`-only proxy overrides can't add models without a protocol, but models already configured on them can still be removed.
+
+**Edit context window** (on the provider page): choose a configured model and enter a positive whole token count, e.g. `1000000`, `272K` or `1M` (decimal units). Enter saves just `contextWindow`; Esc cancels. This does not change `maxTokens` or pricing tiers. A later catalog sync can overwrite the window, so check the diff before applying it.
 
 **Sync metadata from pi's catalog** (on the provider page) re-enriches every configured model and shows a field-level diff (`model: field old → new`) before writing. Only catalog-managed fields are updated (`reasoning`, `thinkingLevelMap`, `input`, `contextWindow`, `maxTokens`, `cost`, `compat`); ids, custom `name`s, `api` overrides and unknown keys are preserved, and models with no official match are kept as-is.
 

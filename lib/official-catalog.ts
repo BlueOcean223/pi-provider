@@ -330,9 +330,8 @@ const DEFAULT_META = {
 /**
  * Build models.json entry: keep relay id, fill metadata from official catalog when possible.
  *
- * What the server's model list reported (`reported`) only replaces the
- * defaults of a model the catalog doesn't know; a catalog match describes the
- * upstream model and wins.
+ * The endpoint's context window can be larger or smaller than the catalog's.
+ * Other reported fields only replace defaults when there is no catalog match.
  */
 export function enrichModelEntry(
 	catalog: OfficialModelMeta[],
@@ -375,7 +374,7 @@ export function enrichModelEntry(
 		name: official.name ?? relayName ?? relayId,
 		reasoning: official.reasoning ?? false,
 		input: official.input ?? ["text"],
-		contextWindow: official.contextWindow ?? DEFAULT_META.contextWindow,
+		contextWindow: reported?.contextWindow ?? official.contextWindow ?? DEFAULT_META.contextWindow,
 		maxTokens: official.maxTokens ?? DEFAULT_META.maxTokens,
 		cost: official.cost
 			? {

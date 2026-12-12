@@ -66,7 +66,7 @@ function relayCatalog(ids: string[]): void {
 
 interface RegistryExtras {
 	/** Built-in models pi has without models.json. */
-	builtin?: Array<{ provider: string; id: string }>;
+	builtin?: Array<{ provider: string; id: string; contextWindow?: number }>;
 	/** getProviderAuthStatus() answers per provider. */
 	authSources?: Record<
 		string,
@@ -230,6 +230,35 @@ describe("/provider add (TUI)", () => {
 		assert.ok(calls.every((c) => c.systemPrompt && c.maxTokens === 16));
 		assert.deepEqual(switched, ["relay-one/gpt-4o"]);
 		assert.deepEqual(notifications, ["Saved relay-one with 2 model(s) · Now using relay-one/gpt-4o"]);
+	});
+
+	it("previews and saves the relay's context even when pi has a catalog match", async () => {
+		globalThis.fetch = (async (input: string | URL | Request) => {
+			assert.equal(String(input), "https://relay.test/v1/models");
+			return Response.json({ data: [{ id: "gpt-test", context_length: 1_000_000 }] });
+		}) as typeof fetch;
+		const { registry } = fakeRegistry(() => ({}), {
+			builtin: [{ provider: "openai", id: "gpt-test", contextWindow: 272_000 }],
+		});
+		await runCommand("add", [
+			(s) => {
+				s.type("https://relay.test/v1");
+				s.press(KEY.enter);
+			},
+			(s) => s.press(KEY.enter),
+			(s) => s.press(KEY.enter),
+			(s) => {
+				assert.ok(s.text().includes("1M ctx"), s.text());
+				assert.ok(flat(s.text()).includes("context from the server · other metadata from openai/gpt-test"), s.text());
+				s.press(KEY.space, KEY.enter);
+			},
+			(s) => s.press(KEY.enter),
+			async (s) => {
+				await s.waitFor("run again");
+				s.press(KEY.esc);
+			},
+		], registry);
+		assert.equal(readModelsFile().providers?.relay?.models?.[0]?.contextWindow, 1_000_000);
 	});
 
 	it("saves the context window and image input a local server reports", async () => {
@@ -531,6 +560,79 @@ describe("/provider test (TUI)", () => {
 });
 
 describe("/provider <id> detail page (TUI)", () => {
+	const openContext: Step = (s) => {
+		assert.ok(s.text().includes("Edit context window"), s.text());
+		s.press(...Array(6).fill(KEY.down), KEY.enter);
+	};
+
+	it("validates edits and changes only the selected model's context window", async () => {
+		const other = { id: "other", contextWindow: 8192 };
+		const model = { id: "gpt-test", contextWindow: 272000, maxTokens: 128000, cost: { tiers: [{ inputTokensAbove: 272000 }] } };
+		const relay = { baseUrl: "https://relay.test/v1", api: "openai-responses", models: [other, model] };
+		writeModels({ relay });
+		const { registry } = fakeRegistry(() => ({}));
+		await runCommand("relay", [
+			openContext,
+			(s) => {
+				assert.ok(s.text().includes("272000 tokens"), s.text());
+				s.press(KEY.down, KEY.enter);
+			},
+			(s) => {
+				assert.ok(s.text().includes("272000"), s.text());
+				s.press(...Array(6).fill(KEY.backspace));
+				for (const invalid of ["", "0", "-1", "1.2", "1e6", "9007199254740992"]) {
+					s.type(invalid);
+					s.press(KEY.enter);
+					assert.ok(s.text().includes("positive whole number"), s.text());
+					s.press(...Array(invalid.length).fill(KEY.backspace));
+				}
+				writeModels({ relay: { ...relay, name: "Edited elsewhere" } });
+				s.type("1M");
+				s.press(KEY.enter);
+			},
+			(s) => {
+				assert.ok(s.text().includes("gpt-test: context window set to 1000000 tokens"), s.text());
+				s.press(KEY.esc);
+			},
+		], registry);
+		assert.deepEqual(savedProviders().relay, { ...relay, name: "Edited elsewhere", models: [other, { ...model, contextWindow: 1000000 }] });
+	});
+
+	it("does not write on Esc or when the token count is unchanged", async () => {
+		writeModels({ relay: { baseUrl: "https://relay.test", api: "openai-responses", models: [{ id: "test", contextWindow: 272000 }] } });
+		const { registry } = fakeRegistry(() => ({}));
+		let refreshes = 0;
+		await runCommand("relay", [
+			openContext,
+			(s) => s.press(KEY.enter),
+			(s) => s.press(KEY.backspace, KEY.esc),
+			(s) => s.press(KEY.enter),
+			(s) => s.press(KEY.backspace, KEY.backspace, KEY.backspace, "k", KEY.enter),
+			(s) => s.press(KEY.esc),
+		], { ...registry, refresh: async () => { refreshes++; } });
+		assert.equal(refreshes, 0);
+		assert.deepEqual(savedProviders().relay!.models, [{ id: "test", contextWindow: 272000 }]);
+	});
+	it("does not overwrite a context window changed while the editor was open", async () => {
+		const relay = { baseUrl: "https://relay.test", api: "openai-responses", models: [{ id: "test" }] };
+		writeModels({ relay });
+		const { registry } = fakeRegistry(() => ({}));
+		await runCommand("relay", [
+			openContext,
+			(s) => s.press(KEY.enter),
+			(s) => {
+				writeModels({ relay: { ...relay, models: [{ id: "test", contextWindow: 65536 }] } });
+				s.type("1000000");
+				s.press(KEY.enter);
+			},
+			(s) => {
+				assert.ok(s.text().includes("changed while editing"), s.text());
+				s.press(KEY.esc);
+			},
+		], registry);
+		assert.deepEqual(savedProviders().relay!.models, [{ id: "test", contextWindow: 65536 }]);
+	});
+
 	it("replaces the API key without touching models or other fields", async () => {
 		writeModels({
 			relay: {
